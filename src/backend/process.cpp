@@ -43,7 +43,9 @@ std::wstring chosenCommand(const std::wstring& name) {
     std::stringstream content;
     content << file.rdbuf();
     const json::Value settings = json::parse(content.str());
-    return widen(settings[name == L"claude" ? "claudeCommand" : "codexCommand"].str());
+    if (name == L"claude") return widen(settings["claudeCommand"].str());
+    if (name == L"codex") return widen(settings["codexCommand"].str());
+    return {};
 }
 
 }  // namespace
@@ -143,8 +145,8 @@ std::optional<Child> start(const std::wstring& program, const std::wstring& argu
 }
 
 std::optional<Result> run(const std::wstring& program, const std::wstring& arguments,
-                          DWORD timeoutMs) {
-    auto child = start(program, arguments, true, {});
+                          DWORD timeoutMs, const std::wstring& folder) {
+    auto child = start(program, arguments, true, folder);
     if (!child) return std::nullopt;
 
     Result result{1, {}};
