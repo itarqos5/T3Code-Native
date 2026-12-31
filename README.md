@@ -1,22 +1,68 @@
+<div align="center">
+
+<img src="docs/icon.png" width="88" alt="">
+
 # T3 Code Native (T3++)
 
-A native C++ take on [T3 Code](https://github.com/pingdotgg/t3code), the GUI for coding agents. The interface is drawn with Skia and the backend is plain C++, with no Electron, browser or Node.js in the app itself. The aim is the same look and feel while staying small and quick. With a few chats open and idle it has used about 12 MB of private memory for the window and 12 MB for the backend, plus about 8 MB for T3 Connect when that is on.
+**Claude Code and Codex in a native Windows app.**<br>
+C++ and Skia. No Electron, no browser, no Node.js inside.
 
-This is a personal project and is not affiliated with T3 Code or its authors. It targets **Windows 10 and 11**, **English only**, with **Claude Code** and **Codex** as the agents.
+[Website](https://t3native.vercel.app) · [Build it](#build-and-run) · [T3 Connect](#t3-connect-in-progress) · [How it fits together](#how-it-fits-together)
+
+<img src="docs/chat.png" width="900" alt="A list of chats beside a conversation with Claude Code about adding a dark mode">
+
+</div>
+
+> [!NOTE]
+> A personal project, **not affiliated with T3 Code or its authors**. It is a native take on [T3 Code](https://github.com/pingdotgg/t3code), for **Windows 10 and 11**, in **English**, with **Claude Code** and **Codex**.
+
+## Why
+
+The aim is the look and feel of T3 Code in something small and quick: one `T3Native.exe` of about 25 MB.
+
+| Idle, with a few chats open | Private memory |
+| --- | ---: |
+| The window | ≈ 12 MB |
+| The backend | ≈ 12 MB |
+| T3 Connect, only while on | ≈ 8 MB |
+
+Measured on one PC. Claude Code and Codex are programs of their own and use their own memory on top.
 
 ## What it does
 
-- **Chat with Claude Code or Codex** in any project folder, with streaming replies, model, effort and access settings, and follow-ups in the same thread.
-- **See sessions already running in your terminals.** Open one to read along, send it messages, answer its permission prompts and stop it.
-- **Bring your history with you.** Conversations from Claude Code, Codex, T3 Code, OpenCode and Kilo are listed by project.
-- **Attach images and files** with the paperclip, Ctrl+V or drag and drop.
-- **Queue messages** while the agent is busy; they send when it finishes.
-- **Add projects** by typing a path and browsing folders, or through Explorer.
-- **Long chats open at once:** the newest messages show first and the rest loads behind them.
-- **A chat view like T3 Code's:** Markdown, tables, code blocks with copy buttons, steps folded away, text selection, middle-click scrolling.
-- **The extras:** command palette, light and dark themes, a resizable sidebar, voice input, and a snowy Christmas theme.
+| | |
+| --- | --- |
+| **Chat** | Streaming replies in any project folder, with model, effort and access settings, follow-ups and a message queue |
+| **Running sessions** | Claude Code open in a terminal shows up: read along, send it messages, answer its permission prompts, stop it |
+| **Your history** | Conversations from Claude Code, Codex, T3 Code, OpenCode and Kilo, listed by project |
+| **Attachments** | Images and files by paperclip, Ctrl+V or drag and drop |
+| **Reading** | Markdown, tables, code blocks with copy buttons, folded steps, text selection, middle-click scrolling |
+| **Speed** | Long chats show the newest messages first and load the rest behind them |
+| **Extras** | Command palette, resizable sidebar, voice input, themes |
 
 Not there yet: a diff viewer, a built-in terminal, pull requests and issues, usage pages, syntax highlighting and clickable links.
+
+## Make it yours
+
+Seven themes, each light and dark.
+
+<img src="docs/themes.png" width="900" alt="The Appearance settings, with light and dark color schemes and seven themes">
+
+And one of them snows.
+
+<img src="docs/christmas.png" width="900" alt="The Christmas theme: falling snow, a string of lights and snow resting on the message box">
+
+## T3 Connect (in progress)
+
+Reach your PC from your other PCs, without touching the router.
+
+<img src="docs/connect.png" width="900" alt="The T3 Connect page: this PC linked to a laptop and to a friend's PC">
+
+Turn it on from the **T3 Connect** page and sign in with Tailscale (by way of [t3native.vercel.app](https://t3native.vercel.app), whose source is in `website/`). Your other PCs running T3 Code Native appear there; press **Connect** on one and **Allow** on the other. Allowed PCs are listed with a **Remove** button. **Sign out** takes this PC off your Tailscale account and forgets who was allowed; to use another account, copy the sign-in link and open it in a private window. Seeing each other's chats is not built yet.
+
+`src/t3net` puts the app on your Tailscale network using Tailscale's `tsnet` library, so there is nothing else to install. It is carried inside `T3Native.exe` and only runs while T3 Connect is on. Other PCs are answered on a listener separate from the app's own port. Tailscale's log upload is off.
+
+`go test` in `src/t3net` runs two nodes on a private test network and needs no account.
 
 ## Requirements
 
@@ -39,7 +85,7 @@ cd T3Code-Native
 
 The build also makes `T3Setup-<version>.exe`, a single file with the app inside, ready to send to someone.
 
-The first build downloads a prebuilt Skia into `third_party/skia` and checks its hash. The programs end up in `build\release\bin`: `T3Native.exe` is the whole app: it runs its backend as a second process of itself.
+The first build downloads a prebuilt Skia into `third_party/skia` and checks its hash. The programs end up in `build\release\bin`: `T3Native.exe` is the whole app and runs its backend as a second process of itself.
 
 | Option | Effect |
 | --- | --- |
@@ -60,14 +106,6 @@ To release a new version, change the number in `VERSION` (for example to `1.1.0`
 
 Setting `T3N_SETUP_TEST` to a folder keeps a test install's files, shortcuts and registry entries away from the real ones.
 
-## T3 Connect (in progress)
-
-Turn it on from the **T3 Connect** page and sign in with Tailscale (by way of [t3native.vercel.app](https://t3native.vercel.app), whose source is in `website/`). Your other PCs running T3 Code Native appear there; press **Connect** on one and **Allow** on the other. Allowed PCs are listed with a **Remove** button. **Sign out** takes this PC off your Tailscale account and forgets who was allowed; to use another account, copy the sign-in link and open it in a private window. Seeing each other's chats is not built yet.
-
-`src/t3net` puts the app on your Tailscale network using Tailscale's `tsnet` library, so there is nothing else to install. It is carried inside `T3Native.exe` and only runs while T3 Connect is on. Other PCs are answered on a listener separate from the app's own port. Tailscale's log upload is off.
-
-`go test` in `src/t3net` runs two nodes on a private test network and needs no account.
-
 ## Shortcuts
 
 | Keys | Action |
@@ -81,9 +119,18 @@ Turn it on from the **T3 Connect** page and sign in with Tailscale (by way of [t
 
 ## How it fits together
 
+```mermaid
+flowchart LR
+    W["T3Native.exe<br>the window"] -- "127.0.0.1:3091" --> B["T3Native.exe --backend"]
+    B --> A["Claude Code and Codex"]
+    B -. "while T3 Connect is on" .-> N["t3net<br>Tailscale"]
+    N <--> P["Your other PCs"]
+```
+
 ```
 src/desktop   the window and everything drawn in it (Skia on the CPU, Win32)
 src/backend   a small HTTP server that runs the agents and reads their history
+docs          the pictures in this file
 src/common    the JSON reader and writer both use
 src/t3net     the Tailscale helper, in Go
 website       the site at t3native.vercel.app (Next.js): `npm install`, `npm run dev`
