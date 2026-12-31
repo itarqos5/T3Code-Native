@@ -1,0 +1,5 @@
+// The app icon: T3 Code's, with a "++" badge.
+1 ICON "app.ico"
+
+// Inter, the font T3 Code uses (SIL Open Font License, see Inter-OFL.txt).
+2 RCDATA "Inter.ttf"
