@@ -30,8 +30,8 @@ export default function Home() {
         <div>
           <h1>T3 Code,<br />but <span>native.</span></h1>
           <p>
-            Claude Code and Codex in a Windows app drawn straight to the screen. C++ and Skia, with
-            no Electron and no browser inside.
+            Claude Code, Codex, OpenCode and Antigravity in a Windows app drawn straight to the
+            screen. C++ and Skia, with no Electron inside.
           </p>
           <div className="buttons">
             <a className="go" href="#pairing">Pair your PCs</a>
@@ -41,9 +41,9 @@ export default function Home() {
         <Shot />
       </section>
 
-      <p className="shout" aria-label="No Electron. No browser.">
+      <p className="shout" aria-label="No Electron. No Node.js.">
         <span>No Electron.</span>
-        <span>No browser.</span>
+        <span>No Node.js.</span>
       </p>
 
       <figure className="taskman" id="runs">
@@ -74,7 +74,8 @@ export default function Home() {
         <h2>Your chats, where you left them</h2>
         <ul>
           <li><b>Finds running sessions.</b> Claude Code open in a terminal shows up, and you can reply to it from the app.</li>
-          <li><b>Reads your history.</b> Claude Code and Codex conversations, ready to continue.</li>
+          <li><b>Reads your history.</b> Conversations from your agents, ready to continue.</li>
+          <li><b>Code beside the chat.</b> Diffs and Git, a terminal, a browser preview, pull requests and issues.</li>
           <li><b>Talk or type.</b> Attach pictures and files, queue messages, approve actions.</li>
         </ul>
       </section>

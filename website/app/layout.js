@@ -9,7 +9,7 @@ const mono = JetBrains_Mono({ subsets: ['latin'], variable: '--mono' });
 
 export const metadata = {
   title: 'T3 Code, but native (unofficial)',
-  description: 'A small native Windows app for Claude Code and Codex. An unofficial project, not affiliated with T3 Tools.',
+  description: 'A small native Windows app for Claude Code, Codex, OpenCode and Antigravity. An unofficial project, not affiliated with T3 Tools.',
 };
 
 export default function Layout({ children }) {
