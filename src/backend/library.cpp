@@ -463,16 +463,32 @@ uintmax_t eachRecord(const fs::path& path, uintmax_t from, std::string_view need
                      std::string_view skipped, F f) {
     std::ifstream file(path, std::ios::binary);
     file.seekg(static_cast<std::streamoff>(from));
-    for (std::string line; std::getline(file, line);) {
-        if (file.eof()) break;  // Half written; read it next time.
+    // Read in large blocks: these files run to hundreds of megabytes, mostly lines to skip.
+    std::vector<char> block(1 << 20);
+    std::string carry;  // The start of a line that runs past its block.
+    const auto take = [&](std::string_view line) {
         from += line.size() + 1;
-        if (line.empty() || line.front() != '{' || line.find(needed) == std::string::npos ||
-            line.find(skipped) != std::string::npos)
-            continue;
+        if (line.empty() || line.front() != '{' || line.find(needed) == std::string_view::npos ||
+            line.find(skipped) != std::string_view::npos)
+            return;
         const Value value = json::parse(line);
         if (value.type == Value::Type::Object) f(value);
+    };
+    while (file.read(block.data(), block.size()) || file.gcount()) {
+        const std::string_view read(block.data(), static_cast<size_t>(file.gcount()));
+        size_t start = 0;
+        for (size_t end; (end = read.find('\n', start)) != std::string_view::npos; start = end + 1) {
+            if (carry.empty()) {
+                take(read.substr(start, end - start));
+            } else {
+                carry.append(read.substr(start, end - start));
+                take(carry);
+                carry.clear();
+            }
+        }
+        carry.append(read.substr(start));
     }
-    return from;
+    return from;  // A half written last line is read next time.
 }
 
 // Keeps only the newest messages while a long file is read.
@@ -802,7 +818,7 @@ void remember(const std::string& source, const std::string& id, const std::strin
     save(value);
 }
 
-json::Value messages(const std::string& source, const std::string& id) {
+json::Value messages(const std::string& source, const std::string& id, bool tail) {
     std::string file, carriedBy, carried;
     {
         // Only files the library already knows can be read.
@@ -840,14 +856,24 @@ json::Value messages(const std::string& source, const std::string& id) {
     };
     static std::mutex reading;
     static std::vector<Cached> cache;
-    const std::lock_guard guard(reading);
     Value list = Value::array();
-    if (!file.empty()) {
-        const bool grows = kind == "claude" || kind == "claude-app" || kind == "codex";
+    const bool grows = kind == "claude" || kind == "claude-app" || kind == "codex";
+    std::error_code error;
+    const uintmax_t size = file.empty() ? 0 : fs::file_size(fromUtf8(file), error);
+    if (tail && grows && !error && size > 8 << 20) {  // Its end alone, without waiting for the rest.
+        std::vector<Value> last;
+        for (uintmax_t window = 3 << 20; last.size() < 40 && window / 4 < size; window *= 4) {
+            last.clear();
+            uintmax_t from = size > window ? size - window : 0;
+            readMessages(last, from, kind, session, file);
+        }
+        for (Value& message : last) list.add(std::move(message));
+        result.set("partial", true);
+    } else if (!file.empty()) {
+        const std::lock_guard guard(reading);
         auto entry = std::find_if(cache.begin(), cache.end(),
                                   [&](const Cached& c) { return c.file == file; });
-        std::error_code error;
-        if (!grows || entry == cache.end() || fs::file_size(fromUtf8(file), error) < entry->end) {
+        if (!grows || entry == cache.end() || size < entry->end) {
             if (entry != cache.end()) cache.erase(entry);
             if (cache.size() >= 3) cache.erase(cache.begin());
             cache.push_back({grows ? file : "", 0, {}});

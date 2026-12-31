@@ -14,7 +14,8 @@ json::Value current();                                       // The saved librar
 json::Value importFrom(const std::vector<std::string>& ids);     // Replaces what came from tools.
 json::Value addProject(const std::string& path);
 json::Value removeProject(const std::string& path);
-json::Value messages(const std::string& source, const std::string& id);
+// With tail, a long file gives only its end, at once, and "partial": true.
+json::Value messages(const std::string& source, const std::string& id, bool tail = false);
 std::string locate(const std::string& source, const std::string& id);  // A session's file.
 json::Value codexModels();  // The models Codex offers this account.
 bool knownProject(const std::string& path);

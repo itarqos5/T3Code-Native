@@ -90,7 +90,7 @@ bool routeLibrary(SOCKET client, const std::string& line, const std::string& bod
     if (line == "POST /live/key HTTP/1.1")
         return reply(live::key(input["id"].str(), input["key"].str(), input["label"].str()));
     if (line == "POST /messages HTTP/1.1")
-        return reply(library::messages(input["source"].str(), input["id"].str()));
+        return reply(library::messages(input["source"].str(), input["id"].str(), input["tail"].truth()));
     return false;
 }
 

@@ -62,6 +62,7 @@ std::vector<Session> scan() {
         std::string text{std::istreambuf_iterator<char>(file), {}};
         const Value data = json::parse(text);
         if (data["kind"].str() != "interactive") continue;
+        if (data["entrypoint"].str().starts_with("sdk")) continue;  // Headless, such as our own runs.
         Session s;
         s.pid = static_cast<unsigned long>(data["pid"].integer());
         s.id = data["sessionId"].str();
