@@ -2,7 +2,16 @@ cmake_minimum_required(VERSION 3.24)
 # The one place the version is set. Every exe and the installer's name follow it.
 file(STRINGS VERSION T3N_VERSION LIMIT_COUNT 1)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
-project(t3native VERSION ${T3N_VERSION} LANGUAGES CXX RC)
+# x.y.z, or x.y.z-nightly-a.b as build.ps1 counts them.
+if(NOT T3N_VERSION MATCHES "^([0-9]+\\.[0-9]+\\.[0-9]+)(-nightly-([0-9]+)\\.([0-9]))?$")
+  message(FATAL_ERROR "VERSION must read like 1.0.0 or 1.0.0-nightly-0.1, not '${T3N_VERSION}'")
+endif()
+set(T3N_VERSION_BASE ${CMAKE_MATCH_1})
+set(T3N_VERSION_BUILD 0)  # The nightly number in tenths, for the fourth field of the file version.
+if(CMAKE_MATCH_2)
+  math(EXPR T3N_VERSION_BUILD "${CMAKE_MATCH_3} * 10 + ${CMAKE_MATCH_4}")
+endif()
+project(t3native VERSION ${T3N_VERSION_BASE} LANGUAGES CXX RC)
 set(T3N_VERSION_MAJOR ${PROJECT_VERSION_MAJOR})
 set(T3N_VERSION_MINOR ${PROJECT_VERSION_MINOR})
 set(T3N_VERSION_PATCH ${PROJECT_VERSION_PATCH})

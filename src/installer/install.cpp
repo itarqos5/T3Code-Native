@@ -238,10 +238,12 @@ Existing existing() {
 }
 
 int compare(const std::wstring& a, const std::wstring& b) {
-    int left[3] = {}, right[3] = {};
-    swscanf_s(a.c_str(), L"%d.%d.%d", &left[0], &left[1], &left[2]);
-    swscanf_s(b.c_str(), L"%d.%d.%d", &right[0], &right[1], &right[2]);
-    for (int i = 0; i < 3; ++i)
+    // A plain x.y.z leaves the nightly number at 0.0: it came before that version's nightlies.
+    int left[5] = {}, right[5] = {};
+    const wchar_t* shape = L"%d.%d.%d-nightly-%d.%d";
+    swscanf_s(a.c_str(), shape, &left[0], &left[1], &left[2], &left[3], &left[4]);
+    swscanf_s(b.c_str(), shape, &right[0], &right[1], &right[2], &right[3], &right[4]);
+    for (int i = 0; i < 5; ++i)
         if (left[i] != right[i]) return left[i] < right[i] ? -1 : 1;
     return 0;
 }

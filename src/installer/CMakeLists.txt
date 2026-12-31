@@ -16,9 +16,9 @@ set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/payload.rc" PROPERTIES 
 add_executable(installer WIN32 main.cpp install.cpp "${APP_DIR}/draw.cpp" "${APP_DIR}/themes.cpp" "${APP_DIR}/app.rc"
   "${CMAKE_CURRENT_BINARY_DIR}/payload.rc")
 add_dependencies(installer desktop)
-set_target_properties(installer PROPERTIES OUTPUT_NAME "T3Setup-${PROJECT_VERSION}")
+set_target_properties(installer PROPERTIES OUTPUT_NAME "T3Setup-${T3N_VERSION}")
 t3n_version(installer "T3 Code Native Setup")
-target_compile_definitions(installer PRIVATE "T3N_VERSION=\"${PROJECT_VERSION}\"")
+target_compile_definitions(installer PRIVATE "T3N_VERSION=\"${T3N_VERSION}\"")
 target_compile_definitions(installer PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_compile_options(installer PRIVATE /W4 /permissive- /utf-8 /external:W0)
 target_include_directories(installer PRIVATE "${APP_DIR}")
