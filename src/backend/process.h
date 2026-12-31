@@ -36,6 +36,7 @@ struct Result {
     std::string output;
 };
 // Runs to completion, with a time limit.
-std::optional<Result> run(const std::wstring& program, const std::wstring& arguments);
+std::optional<Result> run(const std::wstring& program, const std::wstring& arguments,
+                          DWORD timeoutMs = 15000);
 
 }  // namespace process

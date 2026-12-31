@@ -8,7 +8,6 @@
 namespace process {
 namespace {
 
-constexpr DWORD kStatusTimeoutMs = 15000;
 
 bool isFile(const std::wstring& path);
 
@@ -143,12 +142,13 @@ std::optional<Child> start(const std::wstring& program, const std::wstring& argu
     return child;
 }
 
-std::optional<Result> run(const std::wstring& program, const std::wstring& arguments) {
+std::optional<Result> run(const std::wstring& program, const std::wstring& arguments,
+                          DWORD timeoutMs) {
     auto child = start(program, arguments, true, {});
     if (!child) return std::nullopt;
 
     Result result{1, {}};
-    const ULONGLONG deadline = GetTickCount64() + kStatusTimeoutMs;
+    const ULONGLONG deadline = GetTickCount64() + timeoutMs;
     for (;;) {
         const bool exited = WaitForSingleObject(child->process, 10) == WAIT_OBJECT_0;
         DWORD available = 0;

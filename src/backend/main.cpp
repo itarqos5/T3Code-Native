@@ -10,6 +10,7 @@
 #include "agent.h"
 #include "backend.h"
 #include "json.h"
+#include "git.h"
 #include "library.h"
 #include "live.h"
 #include "voice.h"
@@ -66,6 +67,8 @@ bool routeLibrary(SOCKET client, const std::string& line, const std::string& bod
     if (line == "POST /projects/remove HTTP/1.1")
         return reply(library::removeProject(input["path"].str()));
     if (line == "POST /changes HTTP/1.1") return reply(library::changes(input["path"].str()));
+    if (line == "POST /git/status HTTP/1.1") return reply(git::status(input["path"].str()));
+    if (line == "POST /git/do HTTP/1.1") return reply(git::apply(input));
     if (line == "POST /stop HTTP/1.1") {
         agent::stop(input["run"].str());
         return reply(json::Value::object());
