@@ -55,7 +55,7 @@ bool routeLibrary(SOCKET client, const std::string& line, const std::string& bod
     if (line == "GET /sources HTTP/1.1") return reply(library::sources());
     if (line == "GET /library HTTP/1.1") return reply(library::current());
     if (line == "GET /live HTTP/1.1") return reply(live::sessions());
-    if (line == "GET /models HTTP/1.1") return reply(library::codexModels());
+    if (line == "GET /models HTTP/1.1") return reply(providers::models(library::codexModels()));
     if (line == "GET /diagnostics HTTP/1.1") return reply(providers::diagnostics());
 
     const json::Value input = json::parse(body);
@@ -142,9 +142,11 @@ void route(SOCKET client, const std::string& request) {
     if (routeLibrary(client, line, request.substr(request.find("\r\n\r\n") + 4))) return;
 
     using providers::Id;
-    for (const Id id : {Id::Claude, Id::Codex}) {
-        const std::string base =
-            std::string("POST /providers/") + (id == Id::Claude ? "claude" : "codex");
+    const std::pair<Id, const char*> ids[] = {{Id::Claude, "claude"}, {Id::Codex, "codex"},
+                                              {Id::OpenCode, "opencode"},
+                                              {Id::Antigravity, "antigravity"}};
+    for (const auto& [id, name] : ids) {
+        const std::string base = std::string("POST /providers/") + name;
         if (line == base + "/login HTTP/1.1")
             return respond(client, providers::startLogin(id) ? "202 Accepted"
                                                              : "500 Internal Server Error");

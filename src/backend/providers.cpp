@@ -1,4 +1,6 @@
 #include "providers.h"
+
+#include <sstream>
 #include "process.h"
 
 #include <windows.h>
@@ -60,8 +62,43 @@ std::string codexStatus() {
     return account(true, true, apiKey ? "Connected \\u00b7 API key" : "Connected \\u00b7 ChatGPT");
 }
 
+// The models a tool offers, one per line of its "models" command.
+json::Value listed(const wchar_t* tool, size_t most) {
+    json::Value list = json::Value::array();
+    const std::wstring program = find(tool);
+    if (program.empty()) return list;
+    const auto result = run(program, L"models");
+    if (!result || result->exitCode != 0) return list;
+    std::istringstream rows(result->output);
+    for (std::string row; list.items.size() < most && std::getline(rows, row);) {
+        if (!row.empty() && row.back() == '\r') row.pop_back();
+        // "provider/model" from OpenCode; "id<tab>Name" from Antigravity.
+        const size_t tab = row.find('\t');
+        const std::string id = row.substr(0, tab);
+        const bool plain = !id.empty() && id.find(' ') == std::string::npos &&
+                           (tab != std::string::npos || id.find('/') != std::string::npos);
+        if (!plain) continue;
+        json::Value model = json::Value::object();
+        model.set("id", id).set("name", tab == std::string::npos ? id : row.substr(tab + 1));
+        list.add(std::move(model));
+    }
+    return list;
+}
+
+// OpenCode works without signing in, with its free models, so installed is enough.
+std::string openCodeStatus() {
+    return find(L"opencode").empty() ? account(false, false, "") : account(true, true, "Installed");
+}
+
+// Listing its models works only for a signed-in Antigravity.
+std::string antigravityStatus() {
+    if (find(L"agy").empty()) return account(false, false, "");
+    if (listed(L"agy", 1).items.empty()) return account(true, false, "Run agy once to sign in");
+    return account(true, true, "Connected");
+}
+
 std::mutex loginLock;
-Child logins[2];
+Child logins[4];
 
 bool signingIn(Id id) {
     const std::lock_guard lock(loginLock);
@@ -72,15 +109,30 @@ bool signingIn(Id id) {
 }  // namespace
 
 std::string statusJson() {
-    std::string claude;
-    std::thread thread([&] { claude = claudeStatus(); });
+    std::string claude, open, gravity;
+    std::thread first([&] { claude = claudeStatus(); });
+    std::thread second([&] { open = openCodeStatus(); });
+    std::thread third([&] { gravity = antigravityStatus(); });
     const std::string codex = codexStatus();
-    thread.join();
-    return "{\"claude\":" + with(claude, Id::Claude) + ",\"codex\":" + with(codex, Id::Codex) + "}";
+    first.join(), second.join(), third.join();
+    return "{\"claude\":" + with(claude, Id::Claude) + ",\"codex\":" + with(codex, Id::Codex) +
+           ",\"opencode\":" + with(open, Id::OpenCode) +
+           ",\"antigravity\":" + with(gravity, Id::Antigravity) + "}";
+}
+
+json::Value models(json::Value answer) {
+    json::Value open, gravity;
+    std::thread first([&] { open = listed(L"opencode", 24); });
+    gravity = listed(L"agy", 16);
+    first.join();
+    answer.set("opencode", std::move(open)).set("antigravity", std::move(gravity));
+    return answer;
 }
 
 bool startLogin(Id id) {
     const bool claude = id == Id::Claude;
+    // The others sign in from their own terminal screens.
+    if (!claude && id != Id::Codex) return false;
     const std::wstring program = find(claude ? L"claude" : L"codex");
     if (program.empty()) return false;
 
@@ -122,6 +174,8 @@ json::Value diagnostics() {
     };
     version(L"claude", "Claude Code", "tool:");
     version(L"codex", "Codex", "tool:");
+    version(L"opencode", "OpenCode", "tool:");
+    version(L"agy", "Antigravity", "tool:");
     version(L"git", "Git", "git:");
     json::Value result = json::Value::object();
     result.set("facts", std::move(facts));
