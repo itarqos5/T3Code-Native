@@ -176,11 +176,15 @@ struct Translator {
         out(event("error", text));
     }
 
-    void tool(const std::string& name, const Value& input) {
+    // A step, by its id when its end will be reported too.
+    void tool(const std::string& name, const Value& input, const std::string& id = {}) {
         std::string what;
         for (const char* key : {"file_path", "filePath", "description", "command", "pattern", "path", "url"})
             if (what.empty()) what = input[key].str();
-        out(event("tool", shorten(what.empty() ? name : name + "  " + what)));
+        Value value = event("tool", shorten(what.empty() ? name : name + "  " + what));
+        if (!id.empty() && (name == "Bash" || name == "PowerShell" || name == "Agent" || name == "Task"))
+            value.set("id", id);
+        out(value);
     }
 
     void claudeLine(const Value& line) {
@@ -196,7 +200,12 @@ struct Translator {
             }
         } else if (type == "assistant") {
             for (const Value& part : line["message"]["content"].items)
-                if (part["type"].str() == "tool_use") tool(part["name"].str(), part["input"]);
+                if (part["type"].str() == "tool_use")
+                    tool(part["name"].str(), part["input"], part["id"].str());
+        } else if (type == "user") {
+            for (const Value& part : line["message"]["content"].items)
+                if (part["type"].str() == "tool_result")
+                    out(event("tool_done", part["tool_use_id"].str()));
         } else if (type == "result" && line["is_error"].truth()) {
             const std::string& why = line["result"].str();
             error(why.empty() ? "Claude Code reported an error." : why);
@@ -214,7 +223,11 @@ struct Translator {
             said = true;
             out(event("text", item["text"].str()));
         } else if (type == "item.started" && kind == "command_execution") {
-            out(event("tool", shorten("Run  " + item["command"].str())));
+            Value value = event("tool", shorten("Run  " + item["command"].str()));
+            value.set("id", item["id"].str());
+            out(value);
+        } else if (type == "item.completed" && kind == "command_execution") {
+            out(event("tool_done", item["id"].str()));
         } else if (type == "item.completed" && kind == "file_change") {
             for (const Value& change : item["changes"].items)
                 out(event("tool", shorten("Edit  " + change["path"].str())));
