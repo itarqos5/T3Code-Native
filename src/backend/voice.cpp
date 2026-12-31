@@ -1,10 +1,12 @@
 #include "voice.h"
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <set>
+#include <vector>
 
 #include "process.h"
 #include "terminal.h"
@@ -48,7 +50,12 @@ bool promptText(const std::vector<std::string>& lines, std::string& out) {
         if (!lines[i].starts_with(marker) || !lines[i - 1].starts_with(rule)) continue;
         out = lines[i].substr(marker.size());
         for (size_t j = i + 1; j < lines.size() && !lines[j].starts_with(rule); ++j)
-            out += " " + lines[j];
+            out += " " + lines[j].substr(std::min(lines[j].find_first_not_of(' '), lines[j].size()));
+        // While recording, the cursor is a bar that follows the microphone's level.
+        for (char level = '\x81'; level <= '\x88'; ++level) {
+            const std::string bar = std::string("\xE2\x96") + level;
+            for (size_t at; (at = out.find(bar)) != std::string::npos;) out.erase(at, bar.size());
+        }
         // Trim, including the no-break space after the marker.
         while (out.starts_with(" ") || out.starts_with("\xC2\xA0"))
             out.erase(0, out[0] == ' ' ? 1 : 2);
@@ -59,12 +66,18 @@ bool promptText(const std::vector<std::string>& lines, std::string& out) {
     return false;
 }
 
-// For debugging a new Claude Code version whose screen looks different.
+// For debugging a new Claude Code version whose screen looks different. Keeps each new screen.
 void dumpScreen(const terminal::Terminal& claude) {
     const std::wstring dump = process::environment(L"T3N_VOICE_DUMP");
     if (dump.empty()) return;
-    std::ofstream file(fs::path(dump), std::ios::binary);
-    for (const std::string& line : claude.lines()) file << line << '\n';
+    static std::vector<std::string> last;
+    const std::vector<std::string> now = claude.lines();
+    if (now == last) return;
+    last = now;
+    std::ofstream file(fs::path(dump), std::ios::binary | std::ios::app);
+    file << "---- " << GetTickCount64() << '\n';
+    for (const std::string& line : now)
+        if (!line.empty()) file << line << '\n';
 }
 
 Value event(const char* type, const std::string& text = {}) {
@@ -75,6 +88,15 @@ Value event(const char* type, const std::string& text = {}) {
 }
 
 }  // namespace
+
+std::wstring folder() {
+    // Tests can point this at a folder that is already trusted.
+    const std::wstring other = process::environment(L"T3N_VOICE_FOLDER");
+    if (!other.empty()) return other;
+    std::wstring data = process::environment(L"T3N_DATA_DIR");
+    if (data.empty()) data = process::environment(L"APPDATA") + L"\\T3Native";
+    return (fs::path(data) / "voice").wstring();
+}
 
 void release(const std::string& run) {
     const std::lock_guard guard(lock);
@@ -95,20 +117,18 @@ void dictate(const Value& request, const std::function<bool(const Value&)>& emit
 
     // An empty folder of our own, and settings that apply to this hidden session only: hold to
     // talk, and never send by itself.
-    std::wstring data = process::environment(L"T3N_DATA_DIR");
-    if (data.empty()) data = process::environment(L"APPDATA") + L"\\T3Native";
-    const fs::path folder = fs::path(data) / "voice";
+    // Never the fullscreen renderer: ending the session would count as it failing to start, and
+    // Claude Code would then turn it off for the user's own sessions too.
+    const fs::path folder = voice::folder();
     std::error_code error;
     fs::create_directories(folder, error);
     std::ofstream(folder / "settings.json", std::ios::binary | std::ios::trunc)
-        << R"({"voice":{"enabled":true,"mode":"hold","autoSubmit":false}})";
+        << R"({"tui":"default","voice":{"enabled":true,"mode":"hold","autoSubmit":false}})";
 
     terminal::Terminal claude;
     const std::wstring arguments =
         L"--no-chrome --strict-mcp-config --settings \"" + (folder / "settings.json").wstring() + L'"';
-    // Tests can point this at a folder that is already trusted.
-    const std::wstring other = process::environment(L"T3N_VOICE_FOLDER");
-    if (!claude.start(program, arguments, other.empty() ? folder.wstring() : other))
+    if (!claude.start(program, arguments, folder.wstring()))
         return fail("Couldn't start Claude Code.");
 
     // Wait for the prompt box, answering the trust question for our empty folder.
@@ -165,6 +185,7 @@ void dictate(const Value& request, const std::function<bool(const Value&)>& emit
         if (!claude.pump()) return fail("Claude Code closed while listening.");
         if (wasReleased(run)) break;
         const auto lines = claude.lines();
+        dumpScreen(claude);
         if (shows(lines, "voice mode requires") || shows(lines, "voice is not available") ||
             shows(lines, "microphone access"))
             return fail("Claude Code can't use voice. Run /voice in a terminal to see why.");

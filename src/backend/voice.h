@@ -10,6 +10,9 @@
 
 namespace voice {
 
+// The empty folder the hidden session runs in, so that it can be told apart from the user's own.
+std::wstring folder();
+
 // Calls emit until dictation is over; emit returns false when nobody is listening.
 // request: {run, probe, trust}. probe types text instead of holding Space, so no microphone is
 // used. trust: the user agreed to Claude Code's "Trust this folder?" for the app's voice folder.
