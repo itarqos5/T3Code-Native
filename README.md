@@ -103,11 +103,11 @@ The first build downloads a prebuilt Skia into `third_party/skia` and checks its
 
 `T3Setup-<version>.exe` installs for the current user, without admin rights, into `%LOCALAPPDATA%\Programs\T3 Code Native`, and adds it to Windows' list of apps. Running a newer setup updates it in place: the app is closed, files are swapped with a rollback if anything fails, and settings and chats are kept. The setup is not code-signed, so Windows SmartScreen may warn about it.
 
-To release a new version, change the number in `VERSION` (for example to `1.1.0`) and run `.\build.ps1`.
+Every `.\build.ps1` is a new nightly: `VERSION` goes from `1.0.0-nightly-0.1` to `0.2`, and after `0.9` to `1.0`. Test builds (`-Out`, `-Config Debug`) keep the number. The `1.0.0` in front only changes when you edit `VERSION`.\n\nSetup compares its version with the installed one. A newer setup offers to update; an older one leaves the install as it is and says you have the latest version. A plain `1.0.0` counts as older than its nightlies.
 
 | Command | Effect |
 | --- | --- |
-| `T3Setup-1.1.0.exe --silent` | Install or update with no window, keeping earlier choices |
+| `T3Setup-<version>.exe --silent` | Install or update with no window, keeping earlier choices |
 | `Uninstall.exe --uninstall --silent` | Remove with no window |
 
 Setting `T3N_SETUP_TEST` to a folder keeps a test install's files, shortcuts and registry entries away from the real ones.
