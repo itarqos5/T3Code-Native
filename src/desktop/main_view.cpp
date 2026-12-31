@@ -11,7 +11,7 @@
 namespace ui {
 namespace {
 
-constexpr float kSidebarWidth = 256;
+float sidebarWidth = 256;  // Set from the model at the start of each frame.
 constexpr float kHeaderHeight = 52;
 constexpr float kColumnWidth = 736;
 constexpr float kPanelWidth = 280;
@@ -69,7 +69,7 @@ bool archivedThread(const Model& model, const Thread& thread) {
 void sidebarList(View& view, const SkRect& clip) {
     SkCanvas& canvas = view.canvas;
     const Model& model = view.model;
-    const float width = kSidebarWidth;
+    const float width = sidebarWidth;
     float y = clip.top() - model.motion.sidebarScroll;
     const std::string* filter =
         model.project >= 0 && model.project < static_cast<int>(model.projects.size())
@@ -120,7 +120,7 @@ void sidebarList(View& view, const SkRect& clip) {
 // The night sky behind T3's sidebar title.
 void sky(SkCanvas& canvas) {
     if (!colors().dark || colors().christmas) return;
-    const SkRect r = SkRect::MakeWH(kSidebarWidth - 1, 74);
+    const SkRect r = SkRect::MakeWH(sidebarWidth - 1, 74);
     const auto glow = [&](float x, float y, float radius, SkColor color) {
         const SkColor stops[] = {color, color & 0x00FFFFFF};
         SkPaint paint;
@@ -139,10 +139,10 @@ void sky(SkCanvas& canvas) {
 void sidebar(View& view, float height) {
     SkCanvas& canvas = view.canvas;
     const Model& model = view.model;
-    canvas.drawRect(SkRect::MakeWH(kSidebarWidth, height), fill(colors().sidebar));
+    canvas.drawRect(SkRect::MakeWH(sidebarWidth, height), fill(colors().sidebar));
     sky(canvas);
-    line(canvas, kSidebarWidth - 0.5f, 0, kSidebarWidth - 0.5f, height);
-    view.frame.sidebar = SkRect::MakeWH(kSidebarWidth, height);
+    line(canvas, sidebarWidth - 0.5f, 0, sidebarWidth - 0.5f, height);
+    view.frame.sidebar = SkRect::MakeWH(sidebarWidth, height);
 
     view.iconButton(10, 12, kSidebarToggle, Action::ToggleSidebar);
     text(canvas, "T3", 50, 31, font(14, true), colors().text);
@@ -150,26 +150,26 @@ void sidebar(View& view, float height) {
          colors().muted);
 
     // Search opens the palette; beside it, the project filter and new thread.
-    const SkRect search = SkRect::MakeXYWH(8, 62, 170, 30);
+    const SkRect search = SkRect::MakeXYWH(8, 62, sidebarWidth - 86, 30);
     if (view.hit(search, Action::Palette)) round(canvas, search, 8, view.hover(colors().raised));
     icon(canvas, kSearch, 17, 69, 15, colors().muted);
     text(canvas, "Search", 40, 82, font(14, true), colors().muted);
-    view.iconButton(kSidebarWidth - 66, 62, kFilter, Action::PaletteProjects, model.project >= 0);
-    view.iconButton(kSidebarWidth - 38, 62, kCompose, Action::NewThread);
+    view.iconButton(sidebarWidth - 66, 62, kFilter, Action::PaletteProjects, model.project >= 0);
+    view.iconButton(sidebarWidth - 38, 62, kCompose, Action::NewThread);
 
     float top = 100;
     if (model.project >= 0 && model.project < static_cast<int>(model.projects.size())) {
         const Project& project = model.projects[model.project];
-        const SkRect chip = SkRect::MakeXYWH(8, 98, kSidebarWidth - 17, 28);
+        const SkRect chip = SkRect::MakeXYWH(8, 98, sidebarWidth - 17, 28);
         if (view.hit(chip, Action::AllProjects)) round(canvas, chip, 8, view.hover(colors().raised));
         badge(canvas, project.name, 18, 103);
-        text(canvas, fit(project.name, font(13, true), kSidebarWidth - 90), 40, 117, font(13, true),
+        text(canvas, fit(project.name, font(13, true), sidebarWidth - 90), 40, 117, font(13, true),
              colors().text);
-        icon(canvas, kCross, kSidebarWidth - 32, 106, 12, colors().muted);
+        icon(canvas, kCross, sidebarWidth - 32, 106, 12, colors().muted);
         top = 132;
     }
 
-    const SkRect list = SkRect::MakeLTRB(0, top, kSidebarWidth - 1, height - 84);
+    const SkRect list = SkRect::MakeLTRB(0, top, sidebarWidth - 1, height - 84);
     canvas.save();
     canvas.clipRect(list);
     sidebarList(view, list);
@@ -177,10 +177,10 @@ void sidebar(View& view, float height) {
 
     size_t settled = 0;
     for (const Thread& thread : model.threads) settled += archivedThread(model, thread);
-    const SkRect row = SkRect::MakeXYWH(8, height - 80, kSidebarWidth - 17, 30);
+    const SkRect row = SkRect::MakeXYWH(8, height - 80, sidebarWidth - 17, 30);
     if (view.hit(row, Action::ShowArchived)) round(canvas, row, 8, view.hover(colors().raised));
     text(canvas, "Settled", 18, height - 60.5f, font(12, true), colors().muted);
-    textRight(canvas, std::to_string(settled), kSidebarWidth - 19, height - 60.5f, font(12),
+    textRight(canvas, std::to_string(settled), sidebarWidth - 19, height - 60.5f, font(12),
               colors().muted);
     view.iconButton(10, height - 38, kGear, Action::OpenSettings);
     view.iconButton(46, height - 38, colors().dark ? kSun : kMoon, Action::ToggleTheme);
@@ -460,9 +460,12 @@ void drawMain(View& view, float width, float height) {
     SkCanvas& canvas = view.canvas;
     const Model& model = view.model;
     const Motion& motion = model.motion;
-    const float left = kSidebarWidth * motion.sidebar;
+    // The chat keeps room to be usable, however far the edge was dragged.
+    sidebarWidth = std::clamp(static_cast<float>(model.sidebarWidth), 220.0f,
+                              std::max(220.0f, std::min(480.0f, width - 560)));
+    const float left = sidebarWidth * motion.sidebar;
     if (motion.sidebar > 0) {
-        const float shift = left - kSidebarWidth;
+        const float shift = left - sidebarWidth;
         const size_t first = view.frame.hits.size();
         canvas.save();
         canvas.translate(shift, 0);
@@ -471,12 +474,16 @@ void drawMain(View& view, float width, float height) {
         for (size_t i = first; i < view.frame.hits.size(); ++i)
             view.frame.hits[i].bounds.offset(shift, 0);
         view.frame.sidebar.offset(shift, 0);
+        // Below the header, so the top row still moves the window.
+        view.frame.sidebarEdge = SkRect::MakeLTRB(left - 4, kHeaderHeight, left + 4, height);
+        if (model.resizing)
+            canvas.drawRect(SkRect::MakeLTRB(left - 2, 0, left, height), fill(colors().accent));
     }
     header(view, left, width);
 
     // The panel is shown only when the chat stays wide enough next to it.
     const bool hasProject = shownProject(model) >= 0;
-    const float finalArea = width - (model.sidebarOpen ? kSidebarWidth : 0);
+    const float finalArea = width - (model.sidebarOpen ? sidebarWidth : 0);
     const bool fits = hasProject && finalArea >= 800;
     const bool showPanel = fits && motion.panel > 0;
     const float finalChatArea =

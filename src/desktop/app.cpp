@@ -87,7 +87,8 @@ std::vector<Number> numbers() {
     ui::Model& m = state.model;
     return {{"accent", &m.accent, ui::kThemes - 1}, {"uiScale", &m.uiScale, 3},
             {"textSize", &m.textSize, 3}, {"sendKey", &m.sendKey, 1},
-            {"provider", &m.provider, 1}, {"access", &m.access, 2}};
+            {"provider", &m.provider, 1}, {"access", &m.access, 2},
+            {"sidebarWidth", &m.sidebarWidth, 480}};
 }
 
 void saveSettings() {
@@ -1520,5 +1521,7 @@ void selectAllChat(HWND window) {
     state.model.selectTo = {static_cast<int>(state.model.messages.size()) - 1, INT_MAX, INT_MAX};
     redraw(window);
 }
+
+void keepSettings() { saveSettings(); }
 
 }  // namespace app

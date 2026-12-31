@@ -120,6 +120,7 @@ struct Model {
     int messagesVersion = 0;  // Bumped when messages change, to redo the layout.
     std::vector<int> openWork;  // Turns whose steps are unfolded, by first message.
     bool dragging = false;      // The chat's scroll bar is held.
+    bool resizing = false;      // The sidebar's edge is held.
     std::vector<Live> live;
     Caret selectFrom, selectTo;  // Text selected in the chat.
     // What the viewed session is doing, read from it: its status line, and any question it asks.
@@ -144,6 +145,7 @@ struct Model {
     float pageScroll = 0;      // Settings and import, from the top.
     int accent = 0;  // Which theme.
     bool wideChat = false;
+    int sidebarWidth = 256;  // As dragged; drawn narrower when the window is small.
     bool confirmRemove = true;
     int pendingRemove = -1;  // Project waiting for "Confirm".
     int settingsPage = 0;
@@ -207,6 +209,7 @@ struct Hit {
 struct Frame {
     std::vector<Hit> hits;
     SkRect sidebar = SkRect::MakeEmpty();
+    SkRect sidebarEdge = SkRect::MakeEmpty();  // Drag it to resize the sidebar.
     SkRect content = SkRect::MakeEmpty();  // The part the wheel scrolls otherwise.
     SkRect editor = SkRect::MakeEmpty();   // Where the message is typed.
     SkRect anchor = SkRect::MakeEmpty();   // The dropdown the open menu belongs to.

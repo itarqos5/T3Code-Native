@@ -88,6 +88,7 @@ void run(HWND window, ui::Action action, int arg);
 void onReply(HWND window, const Reply& reply);
 void onLoginTimer(HWND window);
 void onRunTimer(HWND window);
+void keepSettings();  // Writes settings.json.
 void onLiveTimer(HWND window);
 void onScreenTimer(HWND window);
 void selectAllChat(HWND window);

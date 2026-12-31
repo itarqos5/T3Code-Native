@@ -334,6 +334,13 @@ void dragTo(HWND window, float y) {
     redraw(window);
 }
 
+// Window pixels. Only while nothing covers the sidebar.
+bool onSidebarEdge(HWND window, int x, int y) {
+    const float scale = scaleOf(window);
+    return !state.model.searching && state.model.menu == ui::Menu::None &&
+           state.frame.sidebarEdge.contains(x / scale, y / scale);
+}
+
 bool overText(HWND window) {
     POINT point;
     GetCursorPos(&point);
@@ -518,6 +525,13 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
                 SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
                 return 0;
             }
+            if (state.model.resizing) {
+                const float x = GET_X_LPARAM(lparam) / scaleOf(window);
+                state.model.sidebarWidth = std::clamp(static_cast<int>(x), 220, 480);
+                SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+                redraw(window);
+                return 0;
+            }
             if (state.model.dragging) {
                 dragTo(window, GET_Y_LPARAM(lparam) / scaleOf(window));
                 return 0;
@@ -541,6 +555,13 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             return 0;
         case WM_SETCURSOR:
             if (reinterpret_cast<HWND>(wparam) == window && LOWORD(lparam) == HTCLIENT) {
+                POINT mouse{};
+                GetCursorPos(&mouse);
+                ScreenToClient(window, &mouse);
+                if (onSidebarEdge(window, mouse.x, mouse.y)) {
+                    SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+                    return TRUE;
+                }
                 SetCursor(LoadCursorW(nullptr, state.hovered >= 0 ? IDC_HAND
                                                : overText(window) ? IDC_IBEAM
                                                                   : IDC_ARROW));
@@ -555,6 +576,12 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             }
             const float scale = scaleOf(window);
             const float x = GET_X_LPARAM(lparam) / scale, y = GET_Y_LPARAM(lparam) / scale;
+            if (onSidebarEdge(window, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam))) {
+                state.model.resizing = true;
+                SetCapture(window);
+                redraw(window);
+                return 0;
+            }
             if (!state.frame.track.contains(x, y)) {
                 startSelecting(window, lparam);
                 break;
@@ -581,6 +608,10 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             stopScrolling(window);
             win.selecting = false;
             state.model.dragging = false;
+            if (state.model.resizing) {
+                state.model.resizing = false;
+                keepSettings();
+            }
             redraw(window);
             return 0;
         case WM_LBUTTONUP: {
@@ -588,7 +619,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
                 win.swallowUp = false;
                 return 0;
             }
-            if (state.model.dragging) {
+            if (state.model.dragging || state.model.resizing) {
                 ReleaseCapture();
                 return 0;
             }
