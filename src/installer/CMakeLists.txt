@@ -13,7 +13,7 @@ configure_file(payload.rc.in "${CMAKE_CURRENT_BINARY_DIR}/payload.rc" @ONLY)
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/payload.rc" PROPERTIES OBJECT_DEPENDS
   "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/T3Native.exe")
 
-add_executable(installer WIN32 main.cpp install.cpp "${APP_DIR}/draw.cpp" "${APP_DIR}/app.rc"
+add_executable(installer WIN32 main.cpp install.cpp "${APP_DIR}/draw.cpp" "${APP_DIR}/themes.cpp" "${APP_DIR}/app.rc"
   "${CMAKE_CURRENT_BINARY_DIR}/payload.rc")
 add_dependencies(installer desktop)
 set_target_properties(installer PROPERTIES OUTPUT_NAME "T3Setup-${PROJECT_VERSION}")

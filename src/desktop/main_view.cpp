@@ -5,6 +5,7 @@
 
 #include "chat.h"
 #include "draw.h"
+#include "scenery.h"
 #include "include/core/SkPath.h"
 #include "include/effects/SkGradientShader.h"
 
@@ -123,30 +124,12 @@ void sidebarList(View& view, const SkRect& clip) {
     view.frame.sidebarMax = std::max(0.0f, y + model.motion.sidebarScroll - clip.bottom() + 8);
 }
 
-// The night sky behind T3's sidebar title.
-void sky(SkCanvas& canvas) {
-    if (!colors().dark || colors().christmas) return;
-    const SkRect r = SkRect::MakeWH(sidebarWidth - 1, 74);
-    const auto glow = [&](float x, float y, float radius, SkColor color) {
-        const SkColor stops[] = {color, color & 0x00FFFFFF};
-        SkPaint paint;
-        paint.setShader(SkGradientShader::MakeRadial({x, y}, radius, stops, nullptr, 2,
-                                                     SkTileMode::kClamp));
-        canvas.drawRect(r, paint);
-    };
-    glow(40, -6, 120, 0x80142A60);
-    glow(176, 4, 74, 0xA0343488);
-    glow(240, -4, 90, 0x80421A62);
-    constexpr float kStars[][2] = {{14, 8},   {66, 36}, {98, 12},  {132, 30}, {151, 6},
-                                   {188, 17}, {207, 40}, {229, 9}, {121, 44}, {243, 27}};
-    for (const auto& star : kStars) canvas.drawCircle(star[0], star[1], 0.7f, fill(0x90FFFFFF));
-}
-
 void sidebar(View& view, float height) {
     SkCanvas& canvas = view.canvas;
     const Model& model = view.model;
     canvas.drawRect(SkRect::MakeWH(sidebarWidth, height), fill(colors().sidebar));
-    sky(canvas);
+    sidebarTop(canvas, sidebarWidth);
+    sidebarBottom(canvas, sidebarWidth, height - 80);
     line(canvas, sidebarWidth - 0.5f, 0, sidebarWidth - 0.5f, height);
     view.frame.sidebar = SkRect::MakeWH(sidebarWidth, height);
 
@@ -154,6 +137,7 @@ void sidebar(View& view, float height) {
     text(canvas, "T3", 50, 31, font(14, true), colors().text);
     text(canvas, "Code Native (T3++)", 50 + textWidth("T3 ", font(14, true)), 31, font(14, true),
          colors().muted);
+    santaHat(canvas, 53, 19);
 
     // Search opens the palette; beside it, the project filter and new thread.
     const SkRect search = SkRect::MakeXYWH(8, 62, sidebarWidth - 114, 30);

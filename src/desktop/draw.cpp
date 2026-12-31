@@ -24,50 +24,6 @@
 namespace ui {
 namespace {
 
-// The plain dark scheme is sampled from T3 Code; the themes tint it.
-constexpr Palette kDark = {true,       false,      0xFF000000, 0xFF030303, 0xFF0E0E0E,
-                           0xFF1F1F1F, 0xFF181818, 0xFF222222, 0xFFF5F5F5, 0xFF9A9A9A,
-                           0xFF6E6E6E, 0xFF346BF1, 0xFF4A7DF7, 0xFF34D399, 0xFFF59E0B,
-                           0xFFF87171, 0xFF38BDF8};
-constexpr Palette kLight = {false,      false,      0xFFFFFFFF, 0xFFF7F7F8, 0xFFF9F9FA,
-                            0xFFE4E4E7, 0xFFEEEEF0, 0xFFE4E4E8, 0xFF18181B, 0xFF5F5F68,
-                            0xFF8A8A93, 0xFF2F5FE0, 0xFF2450C8, 0xFF059669, 0xFFB45309,
-                            0xFFDC2626, 0xFF0369A1};
-// Midnight sky, pine and holly red; or fresh snow.
-constexpr Palette kWinterNight = {true,       true,       0xFF0A1422, 0xFF0C1F1A, 0xFF112036,
-                                  0xFF27405C, 0xFF182C47, 0xFF21395A, 0xFFF3F7FB, 0xFFA7B9CE,
-                                  0xFF758AA3, 0xFFC9303C, 0xFFE04450, 0xFF4ADE80, 0xFFF5C451,
-                                  0xFFFF8A8A, 0xFF7DD3FC};
-constexpr Palette kSnowDay = {false,      true,       0xFFF6FAFE, 0xFFE9F3EE, 0xFFFFFFFF,
-                              0xFFCFDDEA, 0xFFE6EEF7, 0xFFD8E5F2, 0xFF13233A, 0xFF4B5F7A,
-                              0xFF7C8DA5, 0xFFB92531, 0xFF9C1C27, 0xFF15803D, 0xFFA16207,
-                              0xFFC81E1E, 0xFF0369A1};
-
-struct Look {
-    const char* name;
-    SkColor tint;          // Washes over the neutral surfaces.
-    SkColor accent, hover;
-};
-constexpr Look kLooks[kThemes] = {
-    {"T3 Code", 0, 0xFF346BF1, 0xFF4A7DF7},
-    {"T3 Chat", 0xFFDB2777, 0xFFDB2777, 0xFFEC4899},
-    {"Grove", 0xFF22C55E, 0xFF15803D, 0xFF16A34A},
-    {"Ocean", 0xFF06B6D4, 0xFF0E7490, 0xFF0891B2},
-    {"Ember", 0xFFF97316, 0xFFC2410C, 0xFFEA580C},
-    {"Iris", 0xFF8B5CF6, 0xFF7C3AED, 0xFF8B5CF6},
-    {"Christmas", 0, 0xFFC9303C, 0xFFE04450},
-};
-Palette palette = kDark;
-
-SkColor mix(SkColor a, SkColor b, float amount) {
-    const auto part = [amount](U8CPU from, U8CPU to) {
-        return static_cast<U8CPU>(from + (static_cast<float>(to) - from) * amount);
-    };
-    return SkColorSetARGB(0xFF, part(SkColorGetR(a), SkColorGetR(b)),
-                          part(SkColorGetG(a), SkColorGetG(b)),
-                          part(SkColorGetB(a), SkColorGetB(b)));
-}
-
 const sk_sp<SkFontMgr>& fontManager() {
     static const sk_sp<SkFontMgr> manager = SkFontMgr_New_DirectWrite();
     return manager;
@@ -143,6 +99,14 @@ constexpr const char* kIconData[] = {
     "M5 4H19A2 2 0 0 1 21 6V15A2 2 0 0 1 19 17H5A2 2 0 0 1 3 15V6A2 2 0 0 1 5 4ZM8 21H16M12 17V21",
     "M6 3H15L19 7V21H6ZM9 10H15M12 7V13M9 17H15",
     "M4 12A8 8 0 1 0 7 6M4 4V9H9",
+    "M12 3A9 9 0 1 0 12 21A9 9 0 1 0 12 3M3 12H21M12 3C15 6 16 9 16 12C16 15 15 18 12 21C9 18 8 15 8 12C8 9 9 6 12 3",
+    "M6 9V21M6 3A3 3 0 1 0 6 9A3 3 0 1 0 6 3M18 15A3 3 0 1 0 18 21A3 3 0 1 0 18 15M18 15V9C18 7 17 6 15 6H12M15 3L12 6L15 9",
+    "M12 3A9 9 0 1 0 12 21A9 9 0 1 0 12 3M12 10A2 2 0 1 0 12 14A2 2 0 1 0 12 10",
+    "M20 12A8 8 0 0 1 6 17M4 12A8 8 0 0 1 18 7M18 3V7H14M6 21V17H10",
+    "M19 12H5M11 6L5 12L11 18",
+    "M5 12H19M13 6L19 12L13 18",
+    "M14 4H20V10M20 4L11 13M18 14V19A1 1 0 0 1 17 20H5A1 1 0 0 1 4 19V7A1 1 0 0 1 5 6H10",
+    "M5 12H19",
 };
 
 }  // namespace
@@ -213,44 +177,6 @@ void attachment(SkCanvas& canvas, const std::string& path, const SkRect& r) {
     const SkFont f = font(12);
     text(canvas, fit(path.substr(path.find_last_of('\\') + 1), f, r.width() - 40), r.left() + 32,
          r.centerY() + 4.5f, f, colors().text);
-}
-
-const Palette& colors() { return palette; }
-
-void setLook(bool dark, int theme) {
-    if (theme == kChristmas) {
-        palette = dark ? kWinterNight : kSnowDay;
-        return;
-    }
-    palette = dark ? kDark : kLight;
-    if (theme <= 0 || theme >= kThemes) return;
-    const Look& look = kLooks[theme];
-    palette.accent = look.accent;
-    palette.accentHover = look.hover;
-    const float amount = dark ? 0.07f : 0.05f;
-    for (SkColor* surface : {&palette.background, &palette.sidebar, &palette.card, &palette.border,
-                             &palette.raised, &palette.raisedHover})
-        *surface = mix(*surface, look.tint, amount);
-}
-
-const char* themeName(int theme) { return kLooks[theme].name; }
-
-void themeSwatch(int theme, bool dark, SkColor& base, SkColor& above, SkColor& below) {
-    // Sampled from T3 Code's theme circles: a base, a color top right and one bottom left.
-    constexpr SkColor kPale[kThemes][3] = {
-        {0xFFF7F6FA, 0xFFF4F3F8, 0xFFB9B2F2}, {0xFFF6D6E6, 0xFFE0408A, 0xFFF9E3EE},
-        {0xFFEFE9DA, 0xFF3F8F6A, 0xFFD9BC91}, {0xFFD5E4E4, 0xFF3A7FB5, 0xFF9CC7C2},
-        {0xFFF0DCD6, 0xFFB56642, 0xFFDFB0B0}, {0xFFE9E2F0, 0xFF7A63C0, 0xFFDBA8D0},
-        {0xFFF7FAFD, 0xFFD04550, 0xFF5AA876}};
-    constexpr SkColor kDeep[kThemes][3] = {
-        {0xFF17161C, 0xFF34406A, 0xFF1B1A20}, {0xFF4A0F2E, 0xFF3A1430, 0xFFA30D55},
-        {0xFF1F3A2A, 0xFF6B5730, 0xFF5CC48C}, {0xFF152A38, 0xFF2F6368, 0xFF5E9ED6},
-        {0xFF2E1A18, 0xFF6E3F38, 0xFFE09258}, {0xFF2A1C38, 0xFF6C3F63, 0xFF9276E0},
-        {0xFF10241C, 0xFF9B1C28, 0xFF23794A}};
-    const SkColor* set = dark ? kDeep[theme] : kPale[theme];
-    base = set[0];
-    above = set[1];
-    below = set[2];
 }
 
 SkFont font(float size, bool bold) { return make(typeface(bold), size); }

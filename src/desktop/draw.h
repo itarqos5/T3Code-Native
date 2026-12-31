@@ -11,6 +11,7 @@
 #include "include/core/SkPath.h"
 #include "include/core/SkRRect.h"
 #include "include/core/SkRect.h"
+#include "highlight.h"
 #include "ui.h"
 
 namespace ui {
@@ -20,6 +21,9 @@ struct Palette {
     bool christmas;
     SkColor background, sidebar, card, border, raised, raisedHover, text, muted, dim;
     SkColor accent, accentHover, success, warning, error, link;
+    SkColor keyword, string, comment, number, function, type;  // Code.
+    int theme = 0;
+    SkColor second = 0;
 };
 
 const Palette& colors();
@@ -55,8 +59,10 @@ enum Icon {
     kChat, kKeyboard, kThreads, kBranches, kArchive, kPulse, kInfo, kCompose, kArrowUp, kStop,
     kChevronDown,
     kPaperclip, kMic, kShield, kFilter, kMonitor, kDiff, kRestore,
+    kGlobe, kPullRequest, kIssue, kRefresh, kArrowLeft, kArrowRight, kExternal, kMinus,
 };
 void icon(SkCanvas& canvas, Icon which, float x, float y, float size, SkColor color);
+SkColor tokenColor(Token token);  // For highlighted code.
 
 // One frame being drawn.
 struct View {
