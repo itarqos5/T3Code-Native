@@ -17,9 +17,9 @@ using ui::colors;
 
 constexpr int kWidth = 720, kHeight = 480;  // Before display scaling.
 
-enum class Screen { Welcome, Options };
+enum class Screen { Welcome, Options, Installing };
 enum Press {
-    kCloseWindow, kMinimizeWindow, kInstall, kCustomize, kBack, kBrowse,
+    kCloseWindow, kMinimizeWindow, kInstall, kCustomize, kBack, kBrowse, kCancel,
     kDesktop, kStartMenu, kAtSignIn,  // The checkboxes, in the order of Setup::chosen.
 };
 
@@ -31,6 +31,7 @@ struct Setup {
     float scale = 1;
     HICON icon = nullptr;
     bool chosen[3] = {true, true, false};
+    ULONGLONG started = 0;  // When the pretend install began.
 } setup;
 
 // A button whose press is told apart by its number.
@@ -94,6 +95,32 @@ void options(ui::View& view) {
     button(view, SkRect::MakeXYWH(532, 390, 140, 38), "Install", kInstall, true);
 }
 
+constexpr UINT_PTR kProgressTimer = 1;
+constexpr float kDuration = 4000;  // Milliseconds the preview takes to fill the bar.
+
+float progress() {
+    return std::min(1.0f, static_cast<float>(GetTickCount64() - setup.started) / kDuration);
+}
+
+void installing(ui::View& view) {
+    SkCanvas& canvas = view.canvas;
+    const float middle = kWidth / 2.0f, done = progress();
+    ui::centered(canvas, "Installing T3 Code Native", middle, 190, ui::font(22, true), colors().text);
+    const char* step = done < 0.35f   ? "Copying the app\xE2\x80\xA6"
+                       : done < 0.7f  ? "Copying the backend\xE2\x80\xA6"
+                       : done < 0.9f  ? "Creating shortcuts\xE2\x80\xA6"
+                                      : "Finishing up\xE2\x80\xA6";
+    ui::centered(canvas, step, middle, 220, ui::font(14), colors().muted);
+
+    const SkRect track = SkRect::MakeXYWH(middle - 200, 250, 400, 8);
+    ui::round(canvas, track, 4, colors().raised);
+    ui::round(canvas, SkRect::MakeXYWH(track.left(), track.top(), std::max(8.0f, 400 * done), 8), 4,
+              colors().accent);
+    ui::centered(canvas, std::to_string(static_cast<int>(done * 100)) + "%", middle, 286,
+                 ui::font(13), colors().dim);
+    button(view, SkRect::MakeXYWH(middle - 60, 370, 120, 36), "Cancel", kCancel);
+}
+
 void draw(SkCanvas& canvas) {
     setup.frame = {};
     ui::View view{canvas, setup.frame, setup.model, setup.hovered, -1};
@@ -101,7 +128,8 @@ void draw(SkCanvas& canvas) {
     ui::box(canvas, SkRect::MakeWH(kWidth, kHeight).makeInset(0.5f, 0.5f), 0, colors().background,
             colors().border);
     if (setup.screen == Screen::Welcome) welcome(view);
-    else options(view);
+    else if (setup.screen == Screen::Options) options(view);
+    else installing(view);
     ui::centered(canvas, "Preview \xC2\xB7 nothing is installed yet", kWidth / 2.0f, kHeight - 20,
                  ui::font(12), colors().dim);
     windowButton(view, kWidth - 82, ui::kStop, kMinimizeWindow);  // Drawn as a dash.
@@ -156,6 +184,14 @@ void press(HWND window, int which) {
     else if (which == kMinimizeWindow) ShowWindow(window, SW_MINIMIZE);
     else if (which == kCustomize) setup.screen = Screen::Options;
     else if (which == kBack) setup.screen = Screen::Welcome;
+    else if (which == kInstall) {
+        setup.screen = Screen::Installing;
+        setup.started = GetTickCount64();
+        SetTimer(window, kProgressTimer, 30, nullptr);
+    } else if (which == kCancel) {
+        setup.screen = Screen::Welcome;
+        KillTimer(window, kProgressTimer);
+    }
     else if (which >= kDesktop) setup.chosen[which - kDesktop] ^= true;
     setup.hovered = -1;
     InvalidateRect(window, nullptr, FALSE);
@@ -203,6 +239,10 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
         }
         case WM_KEYDOWN:
             if (wparam == VK_ESCAPE) DestroyWindow(window);
+            return 0;
+        case WM_TIMER:
+            if (progress() >= 1) KillTimer(window, kProgressTimer);
+            InvalidateRect(window, nullptr, FALSE);
             return 0;
         case WM_DESTROY:
             PostQuitMessage(0);
