@@ -135,7 +135,7 @@ void done(ui::View& view) {
     button(view, SkRect::MakeXYWH(middle - 120, 346, 240, 42), "Finish", kFinish, true);
 }
 
-// The night sky behind the app's sidebar title, spread over the whole window.
+// The colors of the sky behind the app's sidebar title, washed over the whole window.
 void sky(SkCanvas& canvas) {
     const SkRect r = SkRect::MakeWH(kWidth, kHeight);
     const auto glow = [&](float x, float y, float radius, SkColor color) {
@@ -146,21 +146,12 @@ void sky(SkCanvas& canvas) {
         paint.setDither(true);  // Wide, faint gradients band without it.
         canvas.drawRect(r, paint);
     };
-    glow(110, -20, 360, 0x90142A60);
-    glow(480, 0, 260, 0xA0343488);
-    glow(690, -20, 300, 0x90421A62);
-
-    // The same stars every time, brighter and denser near the top.
-    unsigned seed = 7;
-    const auto next = [&](float most) {
-        seed = seed * 1103515245u + 12345u;
-        return static_cast<float>((seed >> 16) % 1000) / 1000 * most;
-    };
-    for (int i = 0; i < 90; ++i) {
-        const float x = next(kWidth), height = next(1), y = height * height * kHeight;
-        const int alpha = static_cast<int>(0x30 + (0x90 - 0x30) * (1 - y / kHeight));
-        canvas.drawCircle(x, y, 0.5f + next(0.6f), ui::fill(SkColorSetA(ui::kWhite, alpha)));
-    }
+    canvas.drawRect(r, ui::fill(0xFF070A18));
+    glow(90, 0, 520, 0xC0142A60);
+    glow(470, -10, 430, 0xB0343488);
+    glow(720, 90, 440, 0x90421A62);
+    glow(600, 500, 460, 0x80242A70);
+    glow(60, 480, 420, 0x70301850);
 }
 
 void draw(SkCanvas& canvas) {
