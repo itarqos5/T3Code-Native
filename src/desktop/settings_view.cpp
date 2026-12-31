@@ -483,7 +483,9 @@ void drawSettings(View& view, float width, float height) {
     const Model& model = view.model;
 
     // The app stays visible, dimmed, behind the dialog. Clicking it closes the dialog.
-    drawMain(view, width, height);
+    // Nothing there may react to the mouse, whose position counts among the dialog's buttons.
+    View behind{view.canvas, view.frame, view.model, -1, -1};
+    drawMain(behind, width, height);
     view.frame = Frame{};
     const float open = easeOut(model.motion.dialog);
     canvas.drawRect(SkRect::MakeWH(width, height),
