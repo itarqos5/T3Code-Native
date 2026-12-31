@@ -8,6 +8,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <thread>
 
@@ -27,6 +28,15 @@ std::thread reader;
 std::string latest;  // t3net's last line, or empty when off.
 std::string problem;
 int proxy = 0;  // t3net's port for reaching out.
+
+// Who may come in. Tailscale vouches for the address and the login; the name is only shown.
+struct Person {
+    std::string login, computer;
+    ULONGLONG seen = 0;  // For a request or a refusal, when.
+};
+std::map<std::string, Person> requests, denied, allowed;  // By address.
+constexpr ULONGLONG kRequestLasts = 15 * 1000;  // Unless asked again.
+constexpr ULONGLONG kDenialLasts = 60 * 1000;
 
 std::string token() {  // Made once; t3net and this program know it, nothing else does.
     static const std::string value = [] {
@@ -52,6 +62,58 @@ std::string computerName() {
     char name[MAX_COMPUTERNAME_LENGTH + 1];
     DWORD size = sizeof(name);
     return GetComputerNameA(name, &size) ? std::string(name, size) : "pc";
+}
+
+// A name as another PC gave it, made safe to show.
+std::string shown(const std::string& s) {
+    std::string out;
+    for (const char c : s)
+        if (static_cast<unsigned char>(c) >= 32 && c != 127 && out.size() < 60) out += c;
+    return out;
+}
+
+// The switch and the people let in. Call with the lock held.
+void save(bool on) {
+    json::Value people = json::Value::array();
+    for (const auto& [address, person] : allowed) {
+        json::Value one = json::Value::object();
+        one.set("ip", address).set("login", person.login).set("computer", person.computer);
+        people.items.push_back(std::move(one));
+    }
+    json::Value out = json::Value::object();
+    out.set("on", on).set("allowed", std::move(people));
+    std::error_code error;
+    fs::create_directories(dataFolder(), error);
+    std::ofstream(dataFolder() / "connect.json", std::ios::binary | std::ios::trunc) << json::dump(out);
+}
+
+bool load() {  // Returns whether it was on.
+    std::ifstream file(dataFolder() / "connect.json", std::ios::binary);
+    const json::Value saved =
+        json::parse(std::string((std::istreambuf_iterator<char>(file)), {}));
+    const std::lock_guard guard(lock);
+    for (const json::Value& one : saved["allowed"].items)
+        allowed[one["ip"].str()] = {one["login"].str(), one["computer"].str()};
+    return saved["on"].boolean;
+}
+
+// Forgets requests nobody is waiting on any more. Call with the lock held.
+void expire() {
+    const ULONGLONG now = GetTickCount64();
+    std::erase_if(requests, [&](const auto& r) { return now - r.second.seen > kRequestLasts; });
+    std::erase_if(denied, [&](const auto& r) { return now - r.second.seen > kDenialLasts; });
+}
+
+// What a PC asking to come in is told.
+const char* admit(const std::string& address, const std::string& login, const std::string& computer) {
+    const std::lock_guard guard(lock);
+    expire();
+    if (const auto it = allowed.find(address); it != allowed.end() && it->second.login == login)
+        return "allowed";
+    if (denied.contains(address)) return "denied";
+    if (requests.size() >= 8 && !requests.contains(address)) return "denied";
+    requests[address] = {login, computer, GetTickCount64()};
+    return "pending";
 }
 
 // Writes the carried t3net.exe out, unless that exact one is there already.
@@ -107,12 +169,25 @@ std::string readUntil(SOCKET socket, const char* end) {
 void answer(SOCKET client) {
     limit(client, 5000);
     const std::string from = readUntil(client, "\n");  // "<token> <address> <login>"
-    if (from.starts_with(token() + " ")) {
+    const size_t middle = from.find(' ', token().size() + 1);
+    if (from.starts_with(token() + " ") && middle != std::string::npos) {
+        const std::string address = from.substr(token().size() + 1, middle - token().size() - 1);
+        const std::string login = from.substr(middle + 1, from.size() - middle - 2);
         const std::string request = readUntil(client, "\r\n\r\n");
         std::string status = "404 Not Found", body;
         if (request.starts_with("GET /peer/hello HTTP/1.1\r\n")) {
             json::Value out = json::Value::object();
             out.set("app", "T3 Code Native").set("computer", computerName());
+            status = "200 OK";
+            body = json::dump(out);
+        } else if (request.starts_with("POST /peer/request HTTP/1.1\r\n")) {
+            const size_t at = request.find("\r\nX-Computer: ");
+            const std::string computer =
+                at == std::string::npos
+                    ? address
+                    : shown(request.substr(at + 14, request.find("\r\n", at + 2) - at - 14));
+            json::Value out = json::Value::object();
+            out.set("status", admit(address, login, computer));
             status = "200 OK";
             body = json::dump(out);
         }
@@ -169,7 +244,9 @@ void follow(HANDLE output) {
 
 }  // namespace
 
-void start() {
+void stop();
+
+void start() {  // Does nothing when already on.
     {
         const std::lock_guard guard(lock);
         if (child.process && WaitForSingleObject(child.process, 0) == WAIT_TIMEOUT) return;
@@ -229,8 +306,10 @@ void stop() {
     old.close();
 }
 
-std::string statusJson() {
-    const std::lock_guard guard(lock);
+namespace {
+
+// What t3net last said, or why there is nothing to say. Call with the lock held.
+std::string report() {
     if (!problem.empty()) {
         json::Value out = json::Value::object();
         out.set("state", "error").set("error", problem);
@@ -242,6 +321,60 @@ std::string statusJson() {
         !latest.starts_with("{\"state\":\"error\""))
         return "{\"state\":\"error\",\"error\":\"The Tailscale helper stopped.\"}";
     return latest;
+}
+
+json::Value people(const std::map<std::string, Person>& from) {
+    json::Value out = json::Value::array();
+    for (const auto& [address, person] : from) {
+        json::Value one = json::Value::object();
+        one.set("ip", address).set("login", person.login).set("computer", person.computer);
+        out.items.push_back(std::move(one));
+    }
+    return out;
+}
+
+}  // namespace
+
+std::string statusJson() {
+    const std::lock_guard guard(lock);
+    expire();
+    json::Value out = json::parse(report());
+    out.set("requests", people(requests)).set("allowed", people(allowed));
+    return json::dump(out);
+}
+
+void turn(bool on) {
+    if (on) start();
+    else stop();
+    const std::lock_guard guard(lock);
+    if (!on) requests.clear();
+    save(on);
+}
+
+void resume() {
+    if (load()) start();
+}
+
+void allow(const std::string& address) {
+    const std::lock_guard guard(lock);
+    const auto it = requests.find(address);
+    if (it == requests.end()) return;
+    allowed[address] = it->second;
+    requests.erase(it);
+    save(true);
+}
+
+void deny(const std::string& address) {
+    const std::lock_guard guard(lock);
+    const auto it = requests.find(address);
+    if (it == requests.end()) return;
+    denied[address] = {it->second.login, it->second.computer, GetTickCount64()};
+    requests.erase(it);
+}
+
+void remove(const std::string& address) {
+    const std::lock_guard guard(lock);
+    if (allowed.erase(address)) save(!latest.empty());
 }
 
 SOCKET reach(const std::string& address) {
@@ -273,11 +406,14 @@ SOCKET reach(const std::string& address) {
     return link;
 }
 
-std::string hello(const std::string& address) {
+namespace {
+
+// Sends one request to another PC and returns the body of its answer, or nothing.
+std::string talk(const std::string& address, const std::string& request) {
     const SOCKET link = reach(address);
     if (link == INVALID_SOCKET) return {};
     std::string response;
-    if (sendAll(link, "GET /peer/hello HTTP/1.1\r\nHost: peer\r\n\r\n")) {
+    if (sendAll(link, request)) {
         char buffer[1024];
         for (int got; response.size() < 8192 && (got = recv(link, buffer, sizeof(buffer), 0)) > 0;)
             response.append(buffer, got);
@@ -286,6 +422,20 @@ std::string hello(const std::string& address) {
     const size_t body = response.find("\r\n\r\n");
     if (!response.starts_with("HTTP/1.1 200") || body == std::string::npos) return {};
     return response.substr(body + 4);
+}
+
+}  // namespace
+
+std::string hello(const std::string& address) {
+    return talk(address, "GET /peer/hello HTTP/1.1\r\nHost: peer\r\n\r\n");
+}
+
+std::string ask(const std::string& address) {
+    const std::string answer =
+        talk(address, "POST /peer/request HTTP/1.1\r\nHost: peer\r\nX-Computer: " +
+                              shown(computerName()) + "\r\n\r\n");
+    const std::string status = json::parse(answer)["status"].str();
+    return status == "allowed" || status == "pending" || status == "denied" ? status : "unreachable";
 }
 
 }  // namespace tailnet

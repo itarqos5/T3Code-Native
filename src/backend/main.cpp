@@ -107,9 +107,22 @@ void route(SOCKET client, const std::string& request) {
     // Being on the Tailscale network.
     if (line == "GET /connect HTTP/1.1") return respond(client, "200 OK", tailnet::statusJson());
     if (line == "POST /connect/on HTTP/1.1" || line == "POST /connect/off HTTP/1.1") {
-        if (line.ends_with("on HTTP/1.1")) tailnet::start();
-        else tailnet::stop();
+        tailnet::turn(line.ends_with("on HTTP/1.1"));
         return respond(client, "200 OK", tailnet::statusJson());
+    }
+    if (line.starts_with("POST /connect/")) {
+        const std::string address =
+            json::parse(request.substr(request.find("\r\n\r\n") + 4))["address"].str();
+        if (line == "POST /connect/request HTTP/1.1") {
+            json::Value out = json::Value::object();
+            out.set("status", tailnet::ask(address));
+            return respond(client, "200 OK", json::dump(out));
+        }
+        if (line == "POST /connect/allow HTTP/1.1") tailnet::allow(address);
+        else if (line == "POST /connect/deny HTTP/1.1") tailnet::deny(address);
+        else if (line == "POST /connect/remove HTTP/1.1") tailnet::remove(address);
+        if (line != "POST /connect/hello HTTP/1.1")
+            return respond(client, "200 OK", tailnet::statusJson());
     }
     if (line == "POST /connect/hello HTTP/1.1") {  // Is T3 Code Native at that address?
         const std::string answer = tailnet::hello(
@@ -188,6 +201,7 @@ int backend::run(int argc, char** argv) {
         return fail("bind");
     if (listen(listener, SOMAXCONN) != 0) return fail("listen");
 
+    tailnet::resume();
     std::printf("backend listening on http://127.0.0.1:%u\n", port);
     std::fflush(stdout);
 
