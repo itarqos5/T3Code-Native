@@ -27,6 +27,7 @@ To build it you also need:
 
 - Visual Studio 2022 or its Build Tools, with the C++ workload
 - CMake 3.24 or newer, and Ninja
+- Go 1.21 or newer (it fetches the newer toolchain `t3net` asks for)
 
 ## Build and run
 
@@ -59,6 +60,12 @@ To release a new version, change the number in `VERSION` (for example to `1.1.0`
 
 Setting `T3N_SETUP_TEST` to a folder keeps a test install's files, shortcuts and registry entries away from the real ones.
 
+## T3 Connect (in progress)
+
+`src/t3net` puts the app on your Tailscale network using Tailscale's `tsnet` library, so there is nothing else to install. It is carried inside `T3Native.exe` and only runs when T3 Connect is turned on, which has no button yet. Other PCs can only ask who this one is, on a listener separate from the app's own port. Tailscale's log upload is off.
+
+`go test` in `src/t3net` runs two nodes on a private test network and needs no account.
+
 ## Shortcuts
 
 | Keys | Action |
@@ -76,6 +83,7 @@ Setting `T3N_SETUP_TEST` to a folder keeps a test install's files, shortcuts and
 src/desktop   the window and everything drawn in it (Skia on the CPU, Win32)
 src/backend   a small HTTP server that runs the agents and reads their history
 src/common    the JSON reader and writer both use
+src/t3net     the Tailscale helper, in Go
 src/installer setup: the screens, and install.cpp which installs, updates and removes
 ref           screenshots of T3 Code used as a design reference
 ```
@@ -92,4 +100,4 @@ Two environment variables help while developing: `T3N_DATA_DIR` moves the data f
 
 ## Credits
 
-The design follows [T3 Code](https://github.com/pingdotgg/t3code). The interface font is [Inter](https://rsms.me/inter/), under the [SIL Open Font License](src/desktop/Inter-OFL.txt). Rendering is by [Skia](https://skia.org/), using [Aseprite's prebuilt binaries](https://github.com/aseprite/skia).
+The design follows [T3 Code](https://github.com/pingdotgg/t3code). The interface font is [Inter](https://rsms.me/inter/), under the [SIL Open Font License](src/desktop/Inter-OFL.txt). T3 Connect uses [Tailscale](https://github.com/tailscale/tailscale)'s `tsnet` (BSD 3-Clause). Rendering is by [Skia](https://skia.org/), using [Aseprite's prebuilt binaries](https://github.com/aseprite/skia).
