@@ -166,7 +166,7 @@ void draw(SkCanvas& canvas) {
     else if (setup.screen == Screen::Installing) installing(view);
     else done(view);
     ui::centered(canvas, "Preview \xC2\xB7 nothing is installed yet", kWidth / 2.0f, kHeight - 20,
-                 ui::font(12), colors().dim);
+                 ui::font(12), colors().muted);
     windowButton(view, kWidth - 82, ui::kStop, kMinimizeWindow);  // Drawn as a dash.
     windowButton(view, kWidth - 44, ui::kCross, kCloseWindow);
 }
