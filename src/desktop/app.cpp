@@ -921,6 +921,8 @@ void act(HWND window, Action action, int arg) {
         case Action::SelectThread: openThread(window, arg); break;
         case Action::OpenConnect:
             model.connect = true;
+            model.pageScroll = model.motion.pageScroll = 0;
+            model.confirmSignOut = model.linkCopied = false;
             onConnectTimer(window);
             break;
         case Action::ConnectSwitch: {
@@ -937,6 +939,23 @@ void act(HWND window, Action action, int arg) {
                 const std::string page = "https://t3native.vercel.app/connect#" + model.link.signInUrl;
                 ShellExecuteA(window, "open", page.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             }
+            break;
+        case Action::ConnectCopy:
+            if (model.link.signInUrl.starts_with("https://login.tailscale.com/")) {
+                copyText(window, "https://t3native.vercel.app/connect#" + model.link.signInUrl);
+                model.linkCopied = true;
+            }
+            break;
+        case Action::ConnectSignOut:
+            if (!model.confirmSignOut) {  // It drops everyone let in, so ask twice.
+                model.confirmSignOut = true;
+                break;
+            }
+            model.confirmSignOut = model.linkCopied = false;
+            model.link = {};
+            model.link.state = "starting";
+            state.connectReply.clear();
+            fetch(window, Kind::Connect, L"POST", L"/connect/logout");
             break;
         case Action::ConnectShare:
             ShellExecuteW(window, L"open", L"https://login.tailscale.com/admin/machines", nullptr,
@@ -1452,6 +1471,8 @@ void onConnect(HWND window, const Reply& reply) {
     link = {};
     link.state = answer["state"].str();
     link.signInUrl = answer["authUrl"].str();
+    if (link.state != "needs-login") model.linkCopied = false;
+    if (link.state != "running" && link.state != "error") model.confirmSignOut = false;
     link.user = answer["user"].str();
     link.computer = answer["name"].str().substr(0, answer["name"].str().find('.'));
     if (link.computer.starts_with("t3native-")) link.computer.erase(0, 9);

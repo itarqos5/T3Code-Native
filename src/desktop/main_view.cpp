@@ -544,7 +544,7 @@ void drawMain(View& view, float width, float height) {
     }
     header(view, left, width);
     if (model.connect) {
-        drawConnect(view, left, width);
+        drawConnect(view, left, width, height);
         return;
     }
 

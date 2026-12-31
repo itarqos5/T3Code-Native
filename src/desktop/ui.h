@@ -131,6 +131,8 @@ struct Model {
     Screen screen = Screen::Accounts;
     bool connect = false;  // The T3 Connect page is shown in place of the chat.
     Link link;
+    bool confirmSignOut = false;  // "Sign out" was pressed once.
+    bool linkCopied = false;      // The sign-in link is on the clipboard.
     Account accounts[kProviderCount];
     std::string error;  // Shown where the failed action was.
 
@@ -230,6 +232,7 @@ enum class Action {
     ChooseCommand, ResetCommand, Refresh, Attach, Voice,
     ImportAgain, RemoveProject, RunSetup, OpenFolder, OpenTerminal, CopyPath, OpenDataFolder,
     OpenConnect, ConnectSwitch, ConnectSignIn, ConnectAsk, ConnectAllow, ConnectDeny, ConnectRemove, ConnectShare,
+    ConnectSignOut, ConnectCopy,
     ToggleWork, CopyMessage, CopyCode, ChatBottom, RemoveAttachment, OpenImage, Answer, Interrupt, QueueNow, QueueRemove,
     AddHere, BrowseInto, BrowseUp, PickFolder,
 };

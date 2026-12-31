@@ -400,7 +400,7 @@ void startScrolling(HWND window, LPARAM position) {
     if (model.menu != ui::Menu::None || model.searching) return;
     if (frame.sidebar.contains(x, y)) {
         win.offset = &model.sidebarScroll, win.limit = frame.sidebarMax, win.direction = 1;
-    } else if (model.screen == ui::Screen::Main) {  // The chat counts from its end.
+    } else if (model.screen == ui::Screen::Main && !model.connect) {  // The chat counts from its end.
         win.offset = &model.chatScroll, win.limit = frame.contentMax, win.direction = -1;
     } else {
         win.offset = &model.pageScroll, win.limit = frame.contentMax, win.direction = 1;
@@ -463,7 +463,7 @@ void scroll(HWND window, WPARAM wparam, LPARAM lparam) {
                                       static_cast<int>(ui::paletteItems(model).size()) - 1);
     } else if (frame.sidebar.contains(x, y))
         model.sidebarScroll = std::clamp(model.sidebarScroll - delta, 0.0f, frame.sidebarMax);
-    else if (model.screen == ui::Screen::Main)  // The chat counts from its end.
+    else if (model.screen == ui::Screen::Main && !model.connect)  // The chat counts from its end.
         model.chatScroll = std::clamp(model.chatScroll + delta, 0.0f, frame.contentMax);
     else
         model.pageScroll = std::clamp(model.pageScroll - delta, 0.0f, frame.contentMax);
