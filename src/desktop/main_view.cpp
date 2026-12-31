@@ -97,7 +97,7 @@ void sidebarList(View& view, const SkRect& clip) {
                 const bool busy = session->status == "busy";
                 const SkColor tone = asking ? colors().warning : busy ? colors().accent : colors().success;
                 const std::string label =
-                    !asking ? busy ? "Working" : "Running"
+                    !asking ? busy ? "Working" : session->status == "shell" ? "Waiting" : "Running"
                     : session->waitingFor.find("permission") != std::string::npos ? "Approval"
                                                                                  : "Input";
                 textRight(canvas, label, right, y + 21.5f, font(12, true), tone);

@@ -53,11 +53,20 @@ enum class Role { User, Assistant, Tool, Error };
 // Dictation: opening the microphone, recording, then waiting for the last words.
 enum class Voice { Off, Starting, Listening, Finishing };
 
+// A command or helper that hasn't finished.
+struct Pending {
+    std::string what;
+    long long since = 0;  // Milliseconds since 1970.
+    bool background = false;
+    std::string id;  // Of the step that started it, for replies run by this app.
+};
+
 // A Claude Code session running on this PC right now.
 struct Live {
     std::string id, name, cwd, status, waitingFor;  // status: busy, idle or waiting.
     bool canType = false;                           // It runs in a terminal.
     long long written = 0;                          // Grows as the conversation does.
+    std::vector<Pending> pending;
 };
 
 // A place in the conversation's text.
@@ -306,6 +315,7 @@ struct Model {
     bool runningHere = false;  // ... in the thread on screen.
     Voice voice = Voice::Off;
     int runSeconds = 0;
+    std::vector<Pending> commands;  // Still running in the reply this app is running, when on screen.
 
     // Diagnostics
     std::vector<std::pair<std::string, std::string>> diagnostics;

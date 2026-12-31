@@ -676,7 +676,15 @@ void onEvent(HWND window, const Reply& reply) {
         if (viewing) updateBranch();
     } else if (type == "done") {
         finishRun(window);
+    } else if (type == "tool_done") {
+        std::erase_if(state.run.pending, [&](const ui::Pending& p) { return p.id == text; });
     } else {
+        if (type == "tool" && !event["id"].str().empty())
+            {  // The command without the tool's name in front of it.
+            const size_t gap = text.find("  ");
+            state.run.pending.push_back({gap == std::string::npos ? text : text.substr(gap + 2),
+                                         nowMs(), false, event["id"].str()});
+        }
         if (type == "error" && (text.find("sign in again") != std::string::npos ||
                                 text.find("revoked") != std::string::npos ||
                                 text.find("401") != std::string::npos)) {
@@ -1643,19 +1651,28 @@ void onReply(HWND window, const Reply& reply) {
             state.askingLive = false;
             if (!ok) break;
             std::vector<ui::Live> live;
-            for (const json::Value& s : answer["sessions"].items)
+            bool waits = false;  // Something is running, so its time has to move on screen.
+            for (const json::Value& s : answer["sessions"].items) {
                 live.push_back({s["id"].str(), s["name"].str(), s["cwd"].str(), s["status"].str(),
                                 s["waitingFor"].str(), s["canType"].truth(), s["written"].integer()});
+                for (const json::Value& p : s["pending"].items)
+                    live.back().pending.push_back(
+                        {p["what"].str(), p["since"].integer(), p["background"].truth()});
+                waits |= !live.back().pending.empty();
+            }
             bool same = live.size() == model.live.size();
             bool listed = same;
             for (size_t i = 0; same && i < live.size(); ++i) {
                 listed &= live[i].id == model.live[i].id;
                 same = live[i].id == model.live[i].id && live[i].status == model.live[i].status &&
-                       live[i].written == model.live[i].written;
+                       live[i].written == model.live[i].written &&
+                       live[i].pending.size() == model.live[i].pending.size();
             }
             if (!same) {
                 model.live = std::move(live);
                 if (!listed) mergeLive();
+                redraw(window);
+            } else if (waits && ui::liveShown(model)) {
                 redraw(window);
             }
             followLive(window);

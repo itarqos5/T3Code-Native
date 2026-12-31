@@ -48,6 +48,7 @@ struct Run {
     std::string key;  // source + id of its thread.
     int provider = 0;
     std::vector<ui::Message> conversation;
+    std::vector<ui::Pending> pending;
     ULONGLONG started = 0;
 };
 

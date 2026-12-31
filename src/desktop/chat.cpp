@@ -7,6 +7,7 @@
 #include "highlight.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <cmath>
 
@@ -498,6 +499,7 @@ struct Item {
     int group = -1;   // A row summing up a run of steps: its key in openWork.
 };
 
+constexpr float kWaitHeight = 36;
 constexpr int kGroupKeys = 1 << 24;  // Keeps step groups apart from turns in openWork.
 
 std::string duration(long long ms) {
@@ -506,6 +508,21 @@ std::string duration(long long ms) {
     if (seconds < 3600)
         return std::to_string(seconds / 60) + "m " + std::to_string(seconds % 60) + "s";
     return std::to_string(seconds / 3600) + "h " + std::to_string(seconds / 60 % 60) + "m";
+}
+
+// The commands the open conversation is still waiting on.
+const std::vector<Pending>* commandsOf(const Model& model) {
+    if (model.runningHere) return &model.commands;
+    const Live* session = liveShown(model);
+    return session ? &session->pending : nullptr;
+}
+
+// Whether a step is one of them, which has its own card and has not "run" yet.
+bool unfinished(const Model& model, const Message& step) {
+    if (const auto* waits = commandsOf(model))
+        for (const Pending& p : *waits)
+            if (step.at == p.since || step.text.find(p.what) != std::string::npos) return true;
+    return false;
 }
 
 std::vector<Item> itemsOf(const Model& model) {
@@ -554,6 +571,7 @@ std::vector<Item> itemsOf(const Model& model) {
                     }
                 }
             }
+            if (role == Role::Tool && live && unfinished(model, model.messages[i])) continue;
             const bool afterStep = !items.empty() && !items.back().work && role != Role::Tool &&
                                    (items.back().group >= 0 ||
                                     model.messages[items.back().message].role == Role::Tool);
@@ -804,6 +822,11 @@ float drawChat(View& view, float x, float top, float bottom, float width, float 
     const Live* session = liveShown(model);
     const bool elsewhere = !model.runningHere && session && session->status != "idle";
     if (model.runningHere || elsewhere) height += lineHeight() + 8;  // The "Working" line.
+    // Commands still running, a session's background ones included when it is otherwise idle.
+    const std::vector<Pending>* waits = commandsOf(model);
+    const int shownWaits = waits ? std::min<int>(4, static_cast<int>(waits->size())) : 0;
+    const int moreWaits = waits ? static_cast<int>(waits->size()) - shownWaits : 0;
+    height += shownWaits * kWaitHeight + (moreWaits ? lineHeight() : 0) + (shownWaits ? 8 : 0);
     const bool read = elsewhere && model.activityOf == session->id;
     const bool question = read && session->status == "waiting" && !model.answers.empty();
     if (question) height += questionHeight(model) + 12;
@@ -864,6 +887,30 @@ float drawChat(View& view, float x, float top, float bottom, float width, float 
             drawLayout(view, layout, item.message, x, at, clip);
         at += layout.height;
     }
+    if (shownWaits) {
+        const long long now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  std::chrono::system_clock::now().time_since_epoch())
+                                  .count();
+        at += 8;
+        for (int i = 0; i < shownWaits; ++i, at += kWaitHeight) {
+            const Pending& p = (*waits)[i];
+            const SkRect r = SkRect::MakeXYWH(x, at, width, kWaitHeight - 6);
+            box(canvas, r, 8, colors().card, colors().border);
+            icon(canvas, kTerminal, x + 10, r.centerY() - 7, 14, colors().accent);
+            const std::string time = (p.background ? "in background  " : "") +
+                                     duration(std::max(0LL, now - p.since));
+            const SkFont small = font(textSize - 2);
+            textRight(canvas, time, r.right() - 12, r.centerY() + 4, small, colors().muted);
+            const SkFont mono = font(textSize - 2);
+            text(canvas, fit(p.what, mono, width - 60 - textWidth(time, small)), x + 32,
+                 r.centerY() + 4, mono, colors().text);
+        }
+        if (moreWaits) {
+            text(canvas, "and " + std::to_string(moreWaits) + " more", x, at + textSize,
+                 font(textSize - 2), colors().muted);
+            at += lineHeight();
+        }
+    }
     if (model.runningHere) {
         const char* dots[] = {".", "..", "..."};
         text(canvas,
@@ -874,6 +921,7 @@ float drawChat(View& view, float x, float top, float bottom, float width, float 
         const bool asking = session->status == "waiting";
         const std::string line = asking   ? "Claude needs your answer"
                                  : read && !model.activity.empty() ? model.activity
+                                 : session->status == "shell"      ? "Waiting for a command to finish"
                                                                    : "Working...";
         text(canvas, fit(line, font(textSize - 1), width), x, at + textSize + 4, font(textSize - 1),
              asking ? colors().warning : colors().muted);
