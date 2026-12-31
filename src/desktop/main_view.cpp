@@ -1,0 +1,533 @@
+// The main screen: sidebar, chat, message box and the project panel.
+
+#include <algorithm>
+#include <chrono>
+
+#include "chat.h"
+#include "draw.h"
+#include "include/core/SkPath.h"
+#include "include/effects/SkGradientShader.h"
+
+namespace ui {
+namespace {
+
+constexpr float kSidebarWidth = 256;
+constexpr float kHeaderHeight = 52;
+constexpr float kColumnWidth = 736;
+constexpr float kPanelWidth = 280;
+
+std::string age(long long updated) {
+    const long long now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::system_clock::now().time_since_epoch())
+                              .count();
+    const long long minutes = std::max(0LL, (now - updated) / 60000);
+    if (updated <= 0) return "";
+    if (minutes < 1) return "now";
+    if (minutes < 60) return std::to_string(minutes) + "m";
+    if (minutes < 60 * 24) return std::to_string(minutes / 60) + "h";
+    if (minutes < 60 * 24 * 7) return std::to_string(minutes / 1440) + "d";
+    return std::to_string(minutes / (1440 * 7)) + "w";
+}
+
+std::string folderName(const std::string& path) {
+    return path.substr(path.find_last_of('\\') + 1);
+}
+
+std::string sourceName(const std::string& source) {
+    if (source == "claude") return "Claude Code";
+    if (source == "claude-app") return "Claude app";
+    if (source == "codex") return "Codex";
+    if (source == "opencode") return "OpenCode";
+    if (source == "kilo") return "Kilo Code";
+    return "T3 Code";
+}
+
+// The agent's mark, or the tool's initials for tools without one.
+void sourceMark(SkCanvas& canvas, const std::string& source, float right, float y) {
+    if (source == "claude" || source == "claude-app")
+        logo(canvas, kClaude, right - 14, y, 14, kClaudeOrange);
+    else if (source == "codex")
+        logo(canvas, kCodex, right - 14, y, 14, colors().muted);
+    else
+        textRight(canvas, source == "opencode" ? "OpenCode" : source == "kilo" ? "Kilo" : "T3",
+                  right, y + 11, font(11, true), colors().dim);
+}
+
+// A sidebar row that highlights under the mouse or when selected.
+void rowBackground(View& view, const SkRect& r, const SkRect& clip, Action action, int arg,
+                   bool selected) {
+    const bool hot = view.hit(r, action, arg, true, &clip);
+    if (selected) round(view.canvas, r, 8, colors().raisedHover);
+    else if (hot) round(view.canvas, r, 8, view.hover(colors().raised));
+}
+
+bool archivedThread(const Model& model, const Thread& thread) {
+    return std::find(model.archived.begin(), model.archived.end(), thread.source + thread.id) !=
+           model.archived.end();
+}
+
+void sidebarList(View& view, const SkRect& clip) {
+    SkCanvas& canvas = view.canvas;
+    const Model& model = view.model;
+    const float width = kSidebarWidth;
+    float y = clip.top() - model.motion.sidebarScroll;
+    const std::string* filter =
+        model.project >= 0 && model.project < static_cast<int>(model.projects.size())
+            ? &model.projects[model.project].path
+            : nullptr;
+    bool any = false;
+    for (size_t i = 0; i < model.threads.size(); ++i) {
+        const Thread& thread = model.threads[i];
+        if ((filter && thread.project != *filter) || archivedThread(model, thread)) continue;
+        any = true;
+        if (y + 78 > clip.top() && y < clip.bottom()) {  // Rows out of view cost nothing.
+            const bool selected = static_cast<int>(i) == model.thread;
+            rowBackground(view, SkRect::MakeXYWH(8, y, width - 17, 78), clip, Action::SelectThread,
+                          static_cast<int>(i), selected);
+            const std::string project = folderName(thread.project);
+            const float right = width - 19;
+            badge(canvas, project, 18, y + 9);
+            text(canvas, fit(project, font(12), width - 110), 40, y + 21.5f, font(12),
+                 colors().muted);
+            if (const Live* session = liveOf(model, thread)) {  // Running right now.
+                const bool asking = session->status == "waiting";
+                const bool busy = session->status == "busy";
+                const SkColor tone = asking ? colors().warning : busy ? colors().accent : colors().success;
+                const std::string label = asking ? "Needs you" : busy ? "Working" : "Running";
+                textRight(canvas, label, right, y + 21.5f, font(12, true), tone);
+                canvas.drawCircle(right - textWidth(label, font(12, true)) - 8, y + 17.5f, 3, fill(tone));
+            } else {
+                textRight(canvas, age(thread.updated), right, y + 21.5f, font(12), colors().muted);
+            }
+            const SkFont title = font(14, true);
+            text(canvas, fit(thread.title, title, width - 37), 18, y + 47, title, colors().text);
+            icon(canvas, thread.branch.empty() ? kMonitor : kBranch, 18, y + 57, 14, colors().dim);
+            text(canvas,
+                 fit(thread.branch.empty() ? sourceName(thread.source) : thread.branch, font(12),
+                     width - 100),
+                 38, y + 68, font(12), colors().muted);
+            sourceMark(canvas, thread.source, right, y + 57);
+        }
+        y += 80;
+    }
+    if (!any) {
+        text(canvas, "No threads here yet.", 18, y + 22, font(13), colors().muted);
+        y += 34;
+    }
+    view.frame.sidebarMax = std::max(0.0f, y + model.motion.sidebarScroll - clip.bottom() + 8);
+}
+
+// The night sky behind T3's sidebar title.
+void sky(SkCanvas& canvas) {
+    if (!colors().dark || colors().christmas) return;
+    const SkRect r = SkRect::MakeWH(kSidebarWidth - 1, 74);
+    const auto glow = [&](float x, float y, float radius, SkColor color) {
+        const SkColor stops[] = {color, color & 0x00FFFFFF};
+        SkPaint paint;
+        paint.setShader(SkGradientShader::MakeRadial({x, y}, radius, stops, nullptr, 2,
+                                                     SkTileMode::kClamp));
+        canvas.drawRect(r, paint);
+    };
+    glow(40, -6, 120, 0x80142A60);
+    glow(176, 4, 74, 0xA0343488);
+    glow(240, -4, 90, 0x80421A62);
+    constexpr float kStars[][2] = {{14, 8},   {66, 36}, {98, 12},  {132, 30}, {151, 6},
+                                   {188, 17}, {207, 40}, {229, 9}, {121, 44}, {243, 27}};
+    for (const auto& star : kStars) canvas.drawCircle(star[0], star[1], 0.7f, fill(0x90FFFFFF));
+}
+
+void sidebar(View& view, float height) {
+    SkCanvas& canvas = view.canvas;
+    const Model& model = view.model;
+    canvas.drawRect(SkRect::MakeWH(kSidebarWidth, height), fill(colors().sidebar));
+    sky(canvas);
+    line(canvas, kSidebarWidth - 0.5f, 0, kSidebarWidth - 0.5f, height);
+    view.frame.sidebar = SkRect::MakeWH(kSidebarWidth, height);
+
+    view.iconButton(10, 12, kSidebarToggle, Action::ToggleSidebar);
+    text(canvas, "T3", 50, 31, font(14, true), colors().text);
+    text(canvas, "Code Native (T3++)", 50 + textWidth("T3 ", font(14, true)), 31, font(14, true),
+         colors().muted);
+
+    // Search opens the palette; beside it, the project filter and new thread.
+    const SkRect search = SkRect::MakeXYWH(8, 62, 170, 30);
+    if (view.hit(search, Action::Palette)) round(canvas, search, 8, view.hover(colors().raised));
+    icon(canvas, kSearch, 17, 69, 15, colors().muted);
+    text(canvas, "Search", 40, 82, font(14, true), colors().muted);
+    view.iconButton(kSidebarWidth - 66, 62, kFilter, Action::PaletteProjects, model.project >= 0);
+    view.iconButton(kSidebarWidth - 38, 62, kCompose, Action::NewThread);
+
+    float top = 100;
+    if (model.project >= 0 && model.project < static_cast<int>(model.projects.size())) {
+        const Project& project = model.projects[model.project];
+        const SkRect chip = SkRect::MakeXYWH(8, 98, kSidebarWidth - 17, 28);
+        if (view.hit(chip, Action::AllProjects)) round(canvas, chip, 8, view.hover(colors().raised));
+        badge(canvas, project.name, 18, 103);
+        text(canvas, fit(project.name, font(13, true), kSidebarWidth - 90), 40, 117, font(13, true),
+             colors().text);
+        icon(canvas, kCross, kSidebarWidth - 32, 106, 12, colors().muted);
+        top = 132;
+    }
+
+    const SkRect list = SkRect::MakeLTRB(0, top, kSidebarWidth - 1, height - 84);
+    canvas.save();
+    canvas.clipRect(list);
+    sidebarList(view, list);
+    canvas.restore();
+
+    size_t settled = 0;
+    for (const Thread& thread : model.threads) settled += archivedThread(model, thread);
+    const SkRect row = SkRect::MakeXYWH(8, height - 80, kSidebarWidth - 17, 30);
+    if (view.hit(row, Action::ShowArchived)) round(canvas, row, 8, view.hover(colors().raised));
+    text(canvas, "Settled", 18, height - 60.5f, font(12, true), colors().muted);
+    textRight(canvas, std::to_string(settled), kSidebarWidth - 19, height - 60.5f, font(12),
+              colors().muted);
+    view.iconButton(10, height - 38, kGear, Action::OpenSettings);
+    view.iconButton(46, height - 38, colors().dark ? kSun : kMoon, Action::ToggleTheme);
+    view.iconButton(82, height - 38, kFolderPlus, Action::AddFolder);
+}
+
+void header(View& view, float left, float width) {
+    SkCanvas& canvas = view.canvas;
+    const Model& model = view.model;
+    float x = left + 20;
+    if (!model.sidebarOpen) {
+        view.iconButton(left + 10, 12, kSidebarToggle, Action::ToggleSidebar);
+        x = left + 52;
+    }
+    // The window's buttons sit at the right end of this row.
+    const float end = width - 3 * kCaptionButtonWidth;
+    view.iconButton(end - 40, 12, kRightPanel, Action::TogglePanel, model.panelOpen);
+
+    const int index = shownProject(model);
+    if (index < 0) {
+        text(canvas, "All projects", x, 31, font(14, true), colors().text);
+        return;
+    }
+    const Project& project = model.projects[index];
+    badge(canvas, project.name, x, 18);
+    const std::string name = fit(project.name, font(14, true), 220);
+    text(canvas, name, x + 26, 31, font(14, true), colors().muted);
+    if (model.thread >= 0) view.iconButton(end - 74, 12, kArchive, Action::Archive);
+    const float slash = x + 38 + textWidth(name, font(14, true));
+    text(canvas, "/", slash, 31, font(14), colors().dim);
+    const SkFont title = font(14, true);
+    const std::string current = model.thread >= 0 ? model.threads[model.thread].title : "New thread";
+    text(canvas, fit(current, title, end - slash - 110), slash + 18, 31, title, colors().text);
+}
+
+void panel(View& view, float x, float y) {
+    SkCanvas& canvas = view.canvas;
+    const Model& model = view.model;
+    const int index = shownProject(model);
+    const bool git = !model.branch.empty();
+    box(canvas, SkRect::MakeXYWH(x, y, kPanelWidth, git ? 192.0f : 112.0f), 16, colors().card,
+        colors().border);
+
+    float top = y + 8;
+    const auto row = [&](Icon which, const std::string& label, Action action) {
+        const SkRect r = SkRect::MakeXYWH(x + 8, top, kPanelWidth - 16, 32);
+        if (action != Action::None && view.hit(r, action, index))
+            round(canvas, r, 8, view.hover(colors().raisedHover));
+        icon(canvas, which, x + 19, top + 8, 16, colors().muted);
+        text(canvas, fit(label, font(13, true), kPanelWidth - 110), x + 45, top + 21,
+             font(13, true), colors().text);
+        top += 32;
+    };
+    row(kFolder, "Current checkout", Action::OpenFolder);
+    row(kTerminal, "Open in terminal", Action::OpenTerminal);
+    row(kCopy, "Copy path", Action::CopyPath);
+    if (!git) return;
+    line(canvas, x, top + 8.5f, x + kPanelWidth, top + 8.5f);
+    top += 16;
+    row(kBranch, model.branch, Action::None);
+    const float changes = top;
+    row(kDiff, "Changes", Action::None);
+    if (model.added >= 0) {
+        text(canvas, "Uncommitted", x + 51 + textWidth("Changes", font(13, true)), changes + 21,
+             font(13), colors().muted);
+        const SkFont mono = monoFont(12);
+        const std::string minus = "-" + std::to_string(model.removed);
+        textRight(canvas, minus, x + kPanelWidth - 20, changes + 21, mono, colors().error);
+        textRight(canvas, "+" + std::to_string(model.added),
+                  x + kPanelWidth - 30 - textWidth(minus, mono), changes + 21, mono,
+                  colors().success);
+    }
+}
+
+// T3's placeholder for a thread with nothing to show.
+void emptyThread(View& view, float cx, float cy, const char* headline, const char* detail) {
+    SkCanvas& canvas = view.canvas;
+    for (const float tilt : {-12.0f, 12.0f}) {
+        canvas.save();
+        canvas.rotate(tilt, cx, cy - 34);
+        box(canvas, SkRect::MakeXYWH(cx - 17 + tilt * 0.6f, cy - 50, 34, 34), 8,
+            colors().background, colors().border);
+        canvas.restore();
+    }
+    box(canvas, SkRect::MakeXYWH(cx - 18, cy - 53, 36, 36), 8, colors().card, colors().border);
+    icon(canvas, kChat, cx - 9, cy - 44, 18, colors().text);
+    centered(canvas, headline, cx, cy + 18, font(18, true), colors().text);
+    centered(canvas, detail, cx, cy + 43, font(14), colors().muted);
+}
+
+void emptyState(View& view, float cx, float cy) {
+    SkCanvas& canvas = view.canvas;
+    centered(canvas, "No projects yet", cx, cy - 30, font(22, true), colors().text);
+    centered(canvas, "Import them from your other tools, or add a folder.", cx, cy - 4, font(14),
+             colors().muted);
+    view.button(SkRect::MakeXYWH(cx - 156, cy + 20, 150, 38), "Import", Action::ImportAgain, 0,
+                true);
+    view.button(SkRect::MakeXYWH(cx + 6, cy + 20, 150, 38), "Add folder", Action::AddFolder);
+}
+
+std::string chosenLabel(const Model& model, Menu menu) {
+    const MenuList list = menuList(model, menu);
+    return list.current < static_cast<int>(list.labels.size()) ? list.labels[list.current]
+                                                               : "Default";
+}
+
+float composerHeight(const Model& model) {
+    return std::max(110.0f, 70 + std::clamp(model.draftLines, 1, 8) * 20.0f) +
+           (model.attachments.empty() ? 0.0f : 68.0f);
+}
+
+// A borderless picker with an icon or a provider's logo. Returns its width.
+float chipWidth(const std::string& label, const SkFont& f) { return textWidth(label, f) + 30; }
+
+// T3's send button: a dark glow of the theme's color with a few stars.
+void sendButton(View& view, float cx, float cy, bool stopping, bool enabled) {
+    SkCanvas& canvas = view.canvas;
+    const bool hot = view.hit(SkRect::MakeXYWH(cx - 16, cy - 16, 32, 32),
+                              stopping ? (view.model.runningHere ? Action::Stop : Action::Interrupt) : Action::Send, 0, enabled);
+    const SkColor accent = colors().accent;
+    const auto shade = [accent](float amount) {
+        return SkColorSetRGB(static_cast<U8CPU>(SkColorGetR(accent) * amount + 8),
+                             static_cast<U8CPU>(SkColorGetG(accent) * amount + 8),
+                             static_cast<U8CPU>(SkColorGetB(accent) * amount + 16));
+    };
+    const SkColor glow[] = {shade(hot ? 0.9f : 0.62f), shade(hot ? 0.45f : 0.22f), shade(0.14f)};
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setShader(SkGradientShader::MakeRadial({cx - 9, cy + 15}, 32, glow, nullptr, 3,
+                                                 SkTileMode::kClamp));
+    canvas.drawCircle(cx, cy, 16, paint);
+    canvas.drawCircle(cx + 7, cy - 8, 0.8f, fill(0x90FFFFFF));
+    canvas.drawCircle(cx - 9, cy - 4, 0.6f, fill(0x60FFFFFF));
+    canvas.drawCircle(cx + 9, cy + 6, 0.6f, fill(0x60FFFFFF));
+    icon(canvas, stopping ? kStop : kArrowUp, cx - 8, cy - 8, 16,
+         faded(kWhite, enabled ? 1 : 0.6f));
+}
+
+void composer(View& view, float x, float top, float width) {
+    SkCanvas& canvas = view.canvas;
+    const Model& model = view.model;
+    const SkRect r = SkRect::MakeXYWH(x, top, width, composerHeight(model));
+    box(canvas, r, 18, colors().card, colors().border);
+    if (colors().christmas) {  // Snow resting on the top edge.
+        constexpr float kWide[] = {58, 31, 84, 22, 47, 69, 36};
+        constexpr float kDeep[] = {7, 4, 9, 3, 6, 8, 4};
+        SkPath snow;
+        snow.moveTo(r.left() + 14, r.top() + 1);
+        float at = r.left() + 14;
+        for (int i = 0; at < r.right() - 14; ++i) {  // Uneven drifts, thinner between.
+            const float next = std::min(at + kWide[i % 7], r.right() - 14);
+            snow.cubicTo(at + (next - at) * 0.25f, r.top() - kDeep[i % 7],
+                         at + (next - at) * 0.75f, r.top() - kDeep[(i + 3) % 7], next,
+                         r.top() - 1.5f);
+            at = next;
+        }
+        snow.lineTo(r.right() - 14, r.top() + 1.5f);
+        snow.close();
+        canvas.drawPath(snow, fill(colors().dark ? 0xFFE8F1FA : 0xFFC9DCEE));
+    }
+
+    // Attachments sit above the text, each with a button to take it off.
+    float left = x + 14;
+    for (size_t i = 0; i < model.attachments.size() && left + 60 < r.right(); ++i) {
+        const std::string& path = model.attachments[i];
+        const float w = isImage(path) ? 60.0f : 150.0f;
+        attachment(canvas, path, SkRect::MakeXYWH(left, r.top() + 14, w, 60));
+        const SkRect remove = SkRect::MakeXYWH(left + w - 12, r.top() + 8, 18, 18);
+        view.hit(remove, Action::RemoveAttachment, static_cast<int>(i));
+        canvas.drawCircle(remove.centerX(), remove.centerY(), 9, fill(colors().raisedHover));
+        icon(canvas, kCross, remove.left() + 4, remove.top() + 4, 10, colors().text);
+        left += w + 12;
+    }
+    const float below = model.attachments.empty() ? 0.0f : 68.0f;
+    view.frame.editor =
+        SkRect::MakeLTRB(x + 16, r.top() + 17 + below, r.right() - 16, r.bottom() - 46);
+    if (!model.editorShown) {  // Stands in for the text box during transitions.
+        if (model.draft.empty())
+            text(canvas, kPlaceholder, x + 17, r.top() + 32 + below, font(14.5f), colors().dim);
+        else
+            text(canvas, fit(model.draft, font(14.5f), width - 36), x + 17, r.top() + 32 + below,
+                 font(14.5f), colors().text);
+    }
+
+    const float middle = r.bottom() - 24;
+    const int provider = composerProvider(model);
+
+    // Left: attach. Right: model, microphone, send.
+    const SkRect clip = SkRect::MakeXYWH(x + 9, middle - 14, 28, 28);
+    if (view.hit(clip, Action::Attach)) round(canvas, clip, 8, view.hover(colors().raised));
+    icon(canvas, kPaperclip, clip.left() + 6, clip.top() + 6, 16, colors().muted);
+
+    const Live* session = liveShown(model);
+    // With nothing typed, the button interrupts a working session.
+    const bool interrupt = session && session->canType && session->status == "busy" &&
+                           model.draft.empty() && model.attachments.empty();
+    const bool stopping = model.runningHere || interrupt;
+    sendButton(view, r.right() - 25, middle, stopping,
+               stopping || ((!model.draft.empty() || !model.attachments.empty()) &&
+                            (session || (!model.running && model.enabled[provider]))));
+
+    const SkRect mic = SkRect::MakeXYWH(r.right() - 79, middle - 14, 28, 28);
+    const bool micHot = view.hit(mic, Action::Voice);
+    if (model.voice == Voice::Off) {
+        if (micHot) round(canvas, mic, 8, view.hover(colors().raised));
+        icon(canvas, kMic, mic.left() + 6, mic.top() + 6, 16, colors().muted);
+    } else {  // Red while the microphone is open; click again to stop.
+        canvas.drawCircle(mic.centerX(), mic.centerY(), 14,
+                          fill(faded(colors().error, model.voice == Voice::Listening ? 1 : 0.45f)));
+        icon(canvas, kMic, mic.left() + 6, mic.top() + 6, 16, kWhite);
+    }
+
+    const SkFont bold = font(14, true);
+    // A running session keeps its own model; the message goes to its terminal.
+    const std::string name = session ? "Running session" : fit(chosenLabel(model, Menu::Model), bold, 170);
+    const bool unavailable = !session && (model.accounts[provider].status == Status::SignedOut ||
+                                          model.accounts[provider].status == Status::NotInstalled);
+    const float badge = unavailable ? textWidth("Unavailable", font(11, true)) + 20 : 0;
+    const float w = chipWidth(name, bold) + badge;
+    const SkRect picker = SkRect::MakeXYWH(mic.left() - 12 - w, middle - 15, w, 30);
+    const bool hot = view.hit(picker, Action::OpenMenu, static_cast<int>(Menu::Model), !session);
+    const bool open = model.menu == Menu::Model || model.menu == Menu::Effort ||
+                      model.menu == Menu::Access;
+    if (hot || open) round(canvas, picker, 8, hot ? view.hover(colors().raised) : colors().raised);
+    if (open) view.frame.anchor = picker;
+    logo(canvas, static_cast<Provider>(provider), picker.left() + 6, middle - 7, 14,
+         provider == kClaude ? kClaudeOrange : colors().muted);
+    text(canvas, name, picker.left() + 26, middle + 5, bold, colors().muted);
+    if (unavailable) {
+        const SkRect tag = SkRect::MakeXYWH(picker.right() - badge, middle - 9, badge - 6, 18);
+        box(canvas, tag, 5, colors().card, colors().raisedHover);
+        centered(canvas, "Unavailable", tag.centerX(), tag.centerY() + 4, font(11, true),
+                 colors().text);
+    }
+
+    const char* note = model.voice == Voice::Starting    ? "Opening Claude voice\xE2\x80\xA6"
+                       : model.voice == Voice::Listening ? "Listening. Click the mic to stop"
+                       : model.voice == Voice::Finishing ? "Transcribing\xE2\x80\xA6"
+                       : !model.enabled[provider] ? "This provider is turned off in Settings"
+                       : model.running && !model.runningHere ? "Another reply is still running"
+                       : !model.newThread && !continuable(model) ? "Starts a new thread"
+                                                                 : nullptr;
+    if (note && picker.left() - clip.right() > textWidth(note, font(12)) + 16)
+        text(canvas, note, clip.right() + 8, middle + 4, font(12), colors().muted);
+}
+
+// The line under a new thread's box: where it works, the branch and what it may do.
+void composerFooter(View& view, float x, float top, float width) {
+    SkCanvas& canvas = view.canvas;
+    const Model& model = view.model;
+    const SkFont f = font(12.5f);
+    const float middle = top + 14;
+    const auto item = [&](float left, Icon mark, const std::string& label, Action action, int arg) {
+        const SkRect r = SkRect::MakeXYWH(left, top, chipWidth(label, f), 28);
+        if (action != Action::None && view.hit(r, action, arg))
+            round(canvas, r, 7, view.hover(colors().raised));
+        icon(canvas, mark, left + 7, middle - 7, 13, colors().muted);
+        text(canvas, label, left + 24, middle + 4.5f, f, colors().muted);
+        return r;
+    };
+    item(x + 9, kFolder, "Current checkout", Action::OpenFolder, shownProject(model));
+
+    constexpr const char* kAccess[] = {"Restricted", "Edit files", "Full access"};
+    const std::string access = kAccess[model.access];
+    float right = x + width - 9 - chipWidth(access, f);
+    const SkRect r = item(right, kShield, access, Action::OpenMenu, static_cast<int>(Menu::Access));
+    if (model.menu == Menu::Access) view.frame.anchor = r;
+    if (!model.branch.empty()) {
+        const std::string branch = fit(model.branch, f, 160);
+        item(right - chipWidth(branch, f) - 6, kBranch, branch, Action::None, 0);
+    }
+}
+
+}  // namespace
+
+void drawMain(View& view, float width, float height) {
+    SkCanvas& canvas = view.canvas;
+    const Model& model = view.model;
+    const Motion& motion = model.motion;
+    const float left = kSidebarWidth * motion.sidebar;
+    if (motion.sidebar > 0) {
+        const float shift = left - kSidebarWidth;
+        const size_t first = view.frame.hits.size();
+        canvas.save();
+        canvas.translate(shift, 0);
+        sidebar(view, height);
+        canvas.restore();
+        for (size_t i = first; i < view.frame.hits.size(); ++i)
+            view.frame.hits[i].bounds.offset(shift, 0);
+        view.frame.sidebar.offset(shift, 0);
+    }
+    header(view, left, width);
+
+    // The panel is shown only when the chat stays wide enough next to it.
+    const bool hasProject = shownProject(model) >= 0;
+    const float finalArea = width - (model.sidebarOpen ? kSidebarWidth : 0);
+    const bool fits = hasProject && finalArea >= 800;
+    const bool showPanel = fits && motion.panel > 0;
+    const float finalChatArea =
+        model.panelOpen && fits ? finalArea - kPanelWidth - 24 : finalArea;
+    const float column =
+        std::min(model.wideChat ? kColumnWidth * 1.4f : kColumnWidth, finalChatArea - 96);
+    const float chatArea = width - left - (showPanel ? (kPanelWidth + 24) * motion.panel : 0);
+    const float x = left + (chatArea - column) / 2;
+    view.frame.content = SkRect::MakeLTRB(left, kHeaderHeight, width, height);
+    if (showPanel) panel(view, width - (kPanelWidth + 12) * motion.panel, kHeaderHeight + 12);
+    if (!model.error.empty())
+        centered(canvas, model.error, left + chatArea / 2, kHeaderHeight + 4, font(13),
+                 colors().error);
+
+    if (model.newThread && hasProject) {  // T3's "What should we build?" screen.
+        const std::string& project = model.projects[shownProject(model)].name;
+        const float cx = left + chatArea / 2;
+        const float top = height * 0.44f;
+        const std::string lead = "What should we build in ";
+        const std::string name = fit(project, font(30, true), column - textWidth(lead, font(30)) - 20);
+        const float wide = textWidth(lead, font(30)) + textWidth(name, font(30, true)) +
+                           textWidth("?", font(30));
+        float at = cx - wide / 2;
+        const float baseline = top - 46;
+        text(canvas, lead, at, baseline, font(30), colors().text);
+        at += textWidth(lead, font(30));
+        text(canvas, name, at, baseline, font(30, true), colors().text);
+        text(canvas, "?", at + textWidth(name, font(30, true)), baseline, font(30), colors().text);
+        composer(view, x, top, column);
+        composerFooter(view, x, top + composerHeight(model) + 6, column);
+        return;
+    }
+    if (model.projects.empty()) {
+        emptyState(view, left + chatArea / 2, height / 2);
+        return;
+    }
+    const float composerTop = height - 21 - composerHeight(model);
+    if (model.messages.empty() && !model.runningHere && !liveShown(model))
+        emptyThread(view, x + column / 2, height / 2,
+                    model.messagesLoading ? "Loading\xE2\x80\xA6" : "No messages yet",
+                    model.messagesLoading ? "Reading the conversation."
+                                          : "Send a message to start the conversation.");
+    else {
+        const float shown = easeOut(motion.chat);
+        view.frame.contentMax = drawChat(view, x, kHeaderHeight + 12 + (1 - shown) * 10,
+                                         composerTop - 10, column, left + chatArea + (showPanel ? (kPanelWidth + 24) * motion.panel : 0));
+        if (shown < 1)  // Fade in from the background.
+            canvas.drawRect(SkRect::MakeLTRB(x - 10, kHeaderHeight, x + column + 10, composerTop - 10),
+                            fill(faded(colors().background, 1 - shown)));
+    }
+    composer(view, x, composerTop, column);
+}
+
+}  // namespace ui

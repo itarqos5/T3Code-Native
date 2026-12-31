@@ -1,0 +1,258 @@
+#pragma once
+
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "include/core/SkCanvas.h"
+#include "include/core/SkRect.h"
+
+namespace ui {
+
+enum Provider { kClaude, kCodex, kProviderCount };
+
+enum class Status { Unknown, Checking, NotInstalled, SignedOut, SigningIn, Connected };
+
+struct Account {
+    Status status = Status::Unknown;
+    std::string detail;
+};
+
+struct Source {
+    std::string id, name;
+    int projects = 0;
+    int threads = 0;
+    bool selected = false;
+};
+
+struct Project {
+    std::string path, name;
+};
+
+struct Thread {
+    std::string source, id, title, project, branch;
+    long long updated = 0;  // Unix milliseconds.
+};
+
+enum class Role { User, Assistant, Tool, Error };
+
+// Dictation: opening the microphone, recording, then waiting for the last words.
+enum class Voice { Off, Starting, Listening, Finishing };
+
+// A Claude Code session running on this PC right now.
+struct Live {
+    std::string id, name, cwd, status, waitingFor;  // status: busy, idle or waiting.
+    bool canType = false;                           // It runs in a terminal.
+    long long written = 0;                          // Grows as the conversation does.
+};
+
+// A place in the conversation's text.
+struct Caret {
+    int message = -1, word = 0, offset = 0;
+};
+
+struct Message {
+    Role role = Role::Assistant;
+    std::string text;
+    long long at = 0;  // Milliseconds since 1970, 0 when unknown.
+};
+
+struct ModelChoice {
+    std::string id, name;  // An empty id is the tool's own default.
+};
+
+// The dropdown lists.
+enum class Menu {
+    None = -1,
+    Provider, Model, Effort, Access,  // Also used by Settings for new threads.
+    SendKey, UiScale, TextSize, ClaudeModel, ClaudeEffort, CodexModel, CodexEffort,
+};
+
+enum class Screen { Accounts, Import, Main, Settings };
+enum class Theme { System, Dark, Light };
+
+enum class Setting {
+    AllProjects, Panel, WideChat, ConfirmRemove, Animations, Snow, ShowTools, Flash, Sound,
+    ClaudeEnabled, CodexEnabled,
+};
+constexpr int kToggles = 11;
+
+// Where things are on screen right now, on the way to where the model says they belong.
+// Progress values run from 0 to 1.
+struct Motion {
+    float sidebar = 1, panel = 1;  // How far each has slid in.
+    float sidebarScroll = 0, chatScroll = 0, pageScroll = 0;
+    float nav = 0;  // Highlighted settings page, between two while it glides.
+    float toggles[kToggles] = {};
+    float enter = 1;   // A new screen rising into place.
+    float dialog = 1;  // Settings opening.
+    float page = 1;    // A settings page appearing.
+    float chat = 1;    // A thread's messages appearing.
+    float hover = 1;   // Highlight under the mouse.
+};
+
+constexpr int kSettingsPages = 11;
+
+constexpr int kThemes = 7;
+constexpr int kChristmas = 6;
+const char* themeName(int theme);
+// The circle shown for a theme: a base color with one glow top right and one bottom left.
+void themeSwatch(int theme, bool dark, SkColor& base, SkColor& above, SkColor& below);
+
+struct Model {
+    Screen screen = Screen::Accounts;
+    Account accounts[kProviderCount];
+    std::string error;  // Shown where the failed action was.
+
+    // Import
+    std::vector<Source> sources;
+    bool sourcesLoading = false;
+    bool importing = false;
+    bool importFromSettings = false;
+
+    // Library
+    std::vector<Project> projects;
+    std::vector<Thread> threads;
+    int project = -1;  // Sidebar filter, or -1 for all projects.
+    int thread = -1;   // Open thread, or -1.
+    std::vector<Message> messages;
+    bool messagesLoading = false;
+    int messagesVersion = 0;  // Bumped when messages change, to redo the layout.
+    std::vector<int> openWork;  // Turns whose steps are unfolded, by first message.
+    bool dragging = false;      // The chat's scroll bar is held.
+    std::vector<Live> live;
+    Caret selectFrom, selectTo;  // Text selected in the chat.
+    // What the viewed session is doing, read from it: its status line, and any question it asks.
+    std::string activityOf, activity;
+    std::vector<std::string> question;
+    std::vector<std::pair<std::string, std::string>> answers;  // Number and text.
+    bool searchAll = false;  // Ctrl+A in the palette: typing replaces.
+    std::string branch;       // Git branch of the project in the panel.
+    std::string search;
+    bool searching = false;    // The command palette is open and has the keyboard.
+    bool pickingProject = false;  // ... listing only projects.
+    int paletteIndex = 0;
+    int added = -1, removed = -1;  // Uncommitted lines in the shown project; -1 when unknown.
+
+    // View
+    Theme theme = Theme::System;
+    bool sidebarOpen = true;
+    bool panelOpen = true;
+    bool allProjects = false;  // Sidebar lists every project.
+    float sidebarScroll = 0;   // From the top.
+    float chatScroll = 0;      // From the bottom.
+    float pageScroll = 0;      // Settings and import, from the top.
+    int accent = 0;  // Which theme.
+    bool wideChat = false;
+    bool confirmRemove = true;
+    int pendingRemove = -1;  // Project waiting for "Confirm".
+    int settingsPage = 0;
+    int providerTab = 0;
+    bool animations = true;
+    Motion motion;
+
+    // Preferences
+    bool snow = false;
+    bool showTools = true;
+    bool flash = true;   // Flash the taskbar when a reply finishes elsewhere.
+    bool sound = false;
+    bool enabled[kProviderCount] = {true, true};
+    int uiScale = 1;     // Index into the interface sizes.
+    int textSize = 1;    // Index into the chat text sizes.
+    int sendKey = 0;     // 0: Enter, 1: Ctrl+Enter.
+    int provider = 0;    // For new threads.
+    std::string chosenModel[kProviderCount];
+    std::string effort[kProviderCount];
+    int access = 1;      // 0 restricted, 1 edit files, 2 full.
+    std::string command[kProviderCount];  // A program picked by the user.
+    std::vector<ModelChoice> models[kProviderCount];
+    std::vector<std::string> archived;  // source + id of archived threads.
+
+    // Composer and replies
+    Menu menu = Menu::None;
+    bool newThread = false;   // Writing the first message of a thread.
+    bool editorShown = false;  // The native text box is on screen; otherwise the draft is drawn.
+    std::string draft;
+    std::vector<std::string> attachments;  // Files to go with the draft.
+    int draftLines = 1;
+    bool running = false;     // A reply is streaming.
+    bool runningHere = false;  // ... in the thread on screen.
+    Voice voice = Voice::Off;
+    int runSeconds = 0;
+
+    // Diagnostics
+    std::vector<std::pair<std::string, std::string>> diagnostics;
+};
+
+enum class Action {
+    None, SignInClaude, SignInCodex, Detect, Continue,
+    ToggleSource, Import, SkipImport, ImportBack,
+    SelectProject, AllProjects, ShowProjects, SelectThread, Search, ClearSearch, AddFolder,
+    ToggleSidebar, TogglePanel, ToggleTheme, OpenSettings, CloseSettings, SetTheme,
+    SetAccent, SettingsPage, ProviderTab, ToggleSetting, ResetDefaults,
+    OpenMenu, PickMenu, CloseMenu, Palette, PaletteProjects, ClosePalette, ShowArchived, Send, Stop, NewThread, Archive, Restore,
+    ChooseCommand, ResetCommand, Refresh, Attach, Voice,
+    ImportAgain, RemoveProject, RunSetup, OpenFolder, OpenTerminal, CopyPath, OpenDataFolder,
+    ToggleWork, CopyMessage, CopyCode, ChatBottom, RemoveAttachment, OpenImage, Answer, Interrupt,
+};
+
+struct Hit {
+    SkRect bounds;
+    Action action;
+    int arg;
+    bool enabled;
+};
+
+// What the last draw left for input handling. Later hits lie on top of earlier ones.
+struct Frame {
+    std::vector<Hit> hits;
+    SkRect sidebar = SkRect::MakeEmpty();
+    SkRect content = SkRect::MakeEmpty();  // The part the wheel scrolls otherwise.
+    SkRect editor = SkRect::MakeEmpty();   // Where the message is typed.
+    SkRect anchor = SkRect::MakeEmpty();   // The dropdown the open menu belongs to.
+    float sidebarMax = 0;
+    float contentMax = 0;
+    float chatHeight = 0;
+    SkRect chat = SkRect::MakeEmpty();
+    std::vector<std::string> files;  // Pictures that can be clicked open.
+    struct Word {
+        SkRect bounds;
+        int message, word;
+    };
+    std::vector<Word> words;  // The chat's words on screen, for selecting them.
+    SkRect track = SkRect::MakeEmpty();  // The chat's scroll bar, and its handle.
+    SkRect thumb = SkRect::MakeEmpty();
+};
+
+// ---- Window buttons ----
+
+constexpr float kCaptionHeight = 52;  // The headers' height; there is no separate title bar.
+constexpr float kCaptionButtonWidth = 46;
+
+enum Caption { kNoCaption = -1, kMinimize, kMaximize, kClose };
+
+struct TitleBar {
+    bool maximized = false;
+    bool active = true;
+    int hovered = kNoCaption;
+    int pressed = kNoCaption;
+};
+
+void drawTitleBar(SkCanvas& canvas, float width, const TitleBar& bar);
+
+void setLook(bool dark, int theme);
+
+// The running session behind a thread, or null.
+const Live* liveOf(const Model& model, const Thread& thread);
+// The one behind the thread on screen.
+const Live* liveShown(const Model& model);
+
+// Which project the panel and header are about, or -1.
+int shownProject(const Model& model);
+
+// Draws the whole window except its buttons, in logical (96 DPI) units.
+// hovered and focused are indexes into the frame's hits, or -1.
+Frame draw(SkCanvas& canvas, float width, float height, const Model& model, int hovered,
+           int focused);
+
+}  // namespace ui
