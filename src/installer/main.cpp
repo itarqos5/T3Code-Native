@@ -17,9 +17,9 @@ using ui::colors;
 
 constexpr int kWidth = 720, kHeight = 480;  // Before display scaling.
 
-enum class Screen { Welcome, Options, Installing };
+enum class Screen { Welcome, Options, Installing, Done };
 enum Press {
-    kCloseWindow, kMinimizeWindow, kInstall, kCustomize, kBack, kBrowse, kCancel,
+    kCloseWindow, kMinimizeWindow, kInstall, kCustomize, kBack, kBrowse, kCancel, kFinish, kLaunch,
     kDesktop, kStartMenu, kAtSignIn,  // The checkboxes, in the order of Setup::chosen.
 };
 
@@ -31,6 +31,7 @@ struct Setup {
     float scale = 1;
     HICON icon = nullptr;
     bool chosen[3] = {true, true, false};
+    bool launch = true;
     ULONGLONG started = 0;  // When the pretend install began.
 } setup;
 
@@ -63,8 +64,8 @@ void welcome(ui::View& view) {
 }
 
 void checkbox(ui::View& view, float x, float y, const std::string& label, Press press) {
-    const bool on = setup.chosen[press - kDesktop];
-    const SkRect row = SkRect::MakeXYWH(x - 8, y - 6, 320, 32);
+    const bool on = press == kLaunch ? setup.launch : setup.chosen[press - kDesktop];
+    const SkRect row = SkRect::MakeXYWH(x - 8, y - 6, press == kLaunch ? 200.0f : 320.0f, 32);
     if (view.hit(row, ui::Action::Continue, press))
         ui::round(view.canvas, row, 8, view.hover(colors().raised));
     const SkRect mark = SkRect::MakeXYWH(x, y, 20, 20);
@@ -121,6 +122,18 @@ void installing(ui::View& view) {
     button(view, SkRect::MakeXYWH(middle - 60, 370, 120, 36), "Cancel", kCancel);
 }
 
+void done(ui::View& view) {
+    SkCanvas& canvas = view.canvas;
+    const float middle = kWidth / 2.0f;
+    canvas.drawCircle(middle, 140, 38, ui::fill(ui::faded(colors().success, 0.16f)));
+    ui::icon(canvas, ui::kCheck, middle - 22, 118, 44, colors().success);
+    ui::centered(canvas, "You're all set", middle, 224, ui::font(26, true), colors().text);
+    ui::centered(canvas, "T3 Code Native is ready to use.", middle, 252, ui::font(14.5f),
+                 colors().muted);
+    checkbox(view, middle - 82, 290, "Open it when I finish", kLaunch);
+    button(view, SkRect::MakeXYWH(middle - 120, 346, 240, 42), "Finish", kFinish, true);
+}
+
 void draw(SkCanvas& canvas) {
     setup.frame = {};
     ui::View view{canvas, setup.frame, setup.model, setup.hovered, -1};
@@ -129,7 +142,8 @@ void draw(SkCanvas& canvas) {
             colors().border);
     if (setup.screen == Screen::Welcome) welcome(view);
     else if (setup.screen == Screen::Options) options(view);
-    else installing(view);
+    else if (setup.screen == Screen::Installing) installing(view);
+    else done(view);
     ui::centered(canvas, "Preview \xC2\xB7 nothing is installed yet", kWidth / 2.0f, kHeight - 20,
                  ui::font(12), colors().dim);
     windowButton(view, kWidth - 82, ui::kStop, kMinimizeWindow);  // Drawn as a dash.
@@ -180,7 +194,7 @@ int hitAt(LPARAM position) {
 }
 
 void press(HWND window, int which) {
-    if (which == kCloseWindow) DestroyWindow(window);
+    if (which == kCloseWindow || which == kFinish) DestroyWindow(window);
     else if (which == kMinimizeWindow) ShowWindow(window, SW_MINIMIZE);
     else if (which == kCustomize) setup.screen = Screen::Options;
     else if (which == kBack) setup.screen = Screen::Welcome;
@@ -192,7 +206,8 @@ void press(HWND window, int which) {
         setup.screen = Screen::Welcome;
         KillTimer(window, kProgressTimer);
     }
-    else if (which >= kDesktop) setup.chosen[which - kDesktop] ^= true;
+    else if (which == kLaunch) setup.launch ^= true;
+    else if (which >= kDesktop && which <= kAtSignIn) setup.chosen[which - kDesktop] ^= true;
     setup.hovered = -1;
     InvalidateRect(window, nullptr, FALSE);
 }
@@ -241,7 +256,11 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             if (wparam == VK_ESCAPE) DestroyWindow(window);
             return 0;
         case WM_TIMER:
-            if (progress() >= 1) KillTimer(window, kProgressTimer);
+            if (progress() >= 1) {
+                KillTimer(window, kProgressTimer);
+                setup.screen = Screen::Done;
+                setup.hovered = -1;
+            }
             InvalidateRect(window, nullptr, FALSE);
             return 0;
         case WM_DESTROY:
