@@ -769,6 +769,11 @@ void openTerminal(HWND window, const std::string& folder) {
     ShellExecuteW(window, L"open", program.c_str(), L"-NoLogo", widen(folder).c_str(), SW_SHOWNORMAL);
 }
 
+void openLink(HWND window, const std::string& address) {
+    if (address.starts_with("https://") || address.starts_with("http://"))
+        ShellExecuteW(window, L"open", widen(address).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 void copyText(HWND window, const std::string& s) {
     const std::wstring wide = widen(s);
     HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (wide.size() + 1) * sizeof(wchar_t));
@@ -1154,6 +1159,10 @@ void act(HWND window, Action action, int arg) {
                 ui::isImage(state.frame.files[arg]))
                 ShellExecuteW(window, L"open", widen(state.frame.files[arg]).c_str(), nullptr,
                               nullptr, SW_SHOWNORMAL);
+            break;
+        case Action::OpenLink:  // Web pages only: anything else could start a program.
+            if (arg >= 0 && arg < static_cast<int>(state.frame.links.size()))
+                openLink(window, state.frame.links[arg]);
             break;
         case Action::Stop:
             if (state.run.active) {

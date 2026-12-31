@@ -232,7 +232,7 @@ enum class Action {
     ChooseCommand, ResetCommand, Refresh, Attach, Voice,
     ImportAgain, RemoveProject, RunSetup, OpenFolder, OpenTerminal, CopyPath, OpenDataFolder,
     OpenConnect, ConnectSwitch, ConnectSignIn, ConnectAsk, ConnectAllow, ConnectDeny, ConnectRemove, ConnectShare,
-    ConnectSignOut, ConnectCopy,
+    ConnectSignOut, ConnectCopy, OpenLink,
     ToggleWork, CopyMessage, CopyCode, ChatBottom, RemoveAttachment, OpenImage, Answer, Interrupt, QueueNow, QueueRemove,
     AddHere, BrowseInto, BrowseUp, PickFolder,
 };
@@ -257,6 +257,7 @@ struct Frame {
     float chatHeight = 0;
     SkRect chat = SkRect::MakeEmpty();
     std::vector<std::string> files;  // Pictures that can be clicked open.
+    std::vector<std::string> links;  // Web addresses that can be.
     struct Word {
         SkRect bounds;
         int message, word;

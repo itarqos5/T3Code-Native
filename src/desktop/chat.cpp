@@ -4,6 +4,8 @@
 
 #include "chat.h"
 
+#include "highlight.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -19,6 +21,8 @@ struct Word {
     std::string words;
     Style style;
     bool wrapped = false;  // Carries on the line above it.
+    Token token = Token::Plain;  // In code.
+    int link = -1;               // Into the layout's links.
 };
 
 struct Box {
@@ -33,6 +37,7 @@ struct Layout {
     bool copy = false;  // Has a copy button under it.
     std::vector<Box> boxes;
     std::vector<Word> words;
+    std::vector<std::string> links;
     std::vector<float> codes;  // Where each code block's box starts.
     std::vector<std::pair<SkRect, std::string>> files;  // Attachments under a message.
     float height = 0;
@@ -65,7 +70,35 @@ size_t characterEnd(const std::string& s, size_t from) {
 struct Span {
     std::string words;
     Style style;
+    std::string link = {};
+    Token token = Token::Plain;
 };
+
+bool webAddress(const std::string& s, size_t at) {
+    return s.compare(at, 7, "http://") == 0 || s.compare(at, 8, "https://") == 0;
+}
+
+// Where an address starting at `from` ends: at a space or bracket, less any closing punctuation.
+size_t addressEnd(const std::string& s, size_t from) {
+    size_t end = s.find_first_of(" \t<>\"`|)]}", from);
+    if (end == std::string::npos) end = s.size();
+    while (end > from && std::string_view(".,;:!?'*").find(s[end - 1]) != std::string_view::npos) --end;
+    return end;
+}
+
+// Adds text, turning any web address in it into a link.
+void linked(std::vector<Span>& out, std::string text, Style style) {
+    size_t from = 0;
+    for (size_t at = text.find("http"); at != std::string::npos; at = text.find("http", at + 4)) {
+        if (at < from || !webAddress(text, at)) continue;
+        const size_t end = addressEnd(text, at);
+        if (at > from) out.push_back({text.substr(from, at - from), style});
+        const std::string address = text.substr(at, end - at);
+        out.push_back({address, style == Style::Code ? Style::Code : Style::Link, address});
+        from = end;
+    }
+    if (from < text.size()) out.push_back({text.substr(from), style});
+}
 
 // Splits a row by its inline Markdown: **bold**, `code` and [links](address).
 std::vector<Span> spans(const std::string& s, Style base) {
@@ -73,7 +106,7 @@ std::vector<Span> spans(const std::string& s, Style base) {
     std::string current;
     bool strong = false;
     const auto flush = [&](Style style) {
-        if (!current.empty()) out.push_back({std::move(current), style});
+        if (!current.empty()) linked(out, std::move(current), style);
         current.clear();
     };
     const auto normal = [&] { return strong ? Style::Strong : base; };
@@ -99,9 +132,11 @@ std::vector<Span> spans(const std::string& s, Style base) {
             const size_t end = close == std::string::npos ? close : s.find(')', close + 2);
             if (end != std::string::npos) {
                 flush(normal());
-                current = s.substr(i + 1, close - i - 1);
-                std::erase(current, '`');
-                flush(Style::Link);
+                std::string label = s.substr(i + 1, close - i - 1);
+                std::erase(label, '`');
+                const std::string address = s.substr(close + 2, end - close - 2);
+                if (!label.empty())
+                    out.push_back({label, Style::Link, webAddress(address, 0) ? address : ""});
                 i = end + 1;
                 continue;
             }
@@ -124,6 +159,11 @@ int flow(Layout& layout, const std::vector<Span>& parts, float left, float right
         const float pad = span.style == Style::Code ? 4.0f : 0.0f;
         std::string run;
         float from = x;
+        int link = -1;
+        if (!span.link.empty()) {
+            link = static_cast<int>(layout.links.size());
+            layout.links.push_back(span.link);
+        }
         const auto flush = [&] {
             if (run.empty()) return;
             if (pad > 0) {
@@ -131,7 +171,7 @@ int flow(Layout& layout, const std::vector<Span>& parts, float left, float right
                 layout.boxes.push_back({from, y + (step - textSize - 6) / 2, w + pad * 2,
                                         textSize + 6, Shape::Chip});
             }
-            layout.words.push_back({from + pad, y, run, span.style, wrapped});
+            layout.words.push_back({from + pad, y, run, span.style, wrapped, span.token, link});
             wrapped = false;
             run.clear();
         };
@@ -357,10 +397,13 @@ Layout build(const Message& message, float width, bool copy) {
             layout.words.push_back(
                 {14, top + 4, language.empty() ? "code" : language, Style::Label});
             y = top + 36;
+            ScanState scan;
             for (++i; i < rows.size() && !fence(rows[i]); ++i) {
-                if (rows[i].empty()) y += textSize + 6;
-                else y += flow(layout, {{rows[i], Style::Block}}, 14, right - 14, y, textSize + 6) *
-                          (textSize + 6);
+                std::vector<Span> parts;
+                for (Piece& piece : highlight(rows[i], language, scan))
+                    parts.push_back({std::move(piece.text), Style::Block, {}, piece.token});
+                if (parts.empty()) y += textSize + 6;
+                else y += flow(layout, parts, 14, right - 14, y, textSize + 6) * (textSize + 6);
             }
             y += 14;
             layout.boxes[box].height = y - top;
@@ -577,12 +620,23 @@ void drawLayout(View& view, const Layout& layout, int index, float x, float at,
                                     : w.style == Style::Block ? textSize
                                                               : (lineHeight() + textSize * 0.72f) / 2);
         if (w.style == Style::Tool) icon(canvas, layout.step, x + 1, baseline - 12, 14, colors().dim);
-        text(canvas, w.words, x + w.x, baseline, fontFor(w.style),
-             w.style == Style::Tool || small ? colors().muted
-             : w.style == Style::Detail      ? colors().dim
-             : w.style == Style::Error       ? colors().error
-             : w.style == Style::Link        ? colors().accent
-                                             : colors().text);
+        const SkColor ink = w.style == Style::Tool || small ? colors().muted
+                            : w.style == Style::Detail      ? colors().dim
+                            : w.style == Style::Error       ? colors().error
+                            : w.style == Style::Link        ? colors().link
+                            : w.style == Style::Block       ? tokenColor(w.token)
+                            : w.link >= 0                   ? colors().link
+                                                            : colors().text;
+        text(canvas, w.words, x + w.x, baseline, fontFor(w.style), ink);
+        if (w.link >= 0) {
+            const SkRect r = SkRect::MakeXYWH(x + w.x, y, textWidth(w.words, fontFor(w.style)),
+                                              w.style == Style::Block ? textSize + 6 : lineHeight());
+            const bool hot = view.hit(r, Action::OpenLink, static_cast<int>(view.frame.links.size()),
+                                      true, &clip);
+            view.frame.links.push_back(layout.links[w.link]);
+            canvas.drawRect(SkRect::MakeXYWH(r.left(), baseline + 2, r.width(), 1),
+                            fill(faded(ink, hot ? 1.0f : 0.4f)));
+        }
     }
     for (const auto& [where, path] : layout.files) {
         const SkRect r = where.makeOffset(x, at);
