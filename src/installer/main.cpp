@@ -17,8 +17,11 @@ using ui::colors;
 
 constexpr int kWidth = 720, kHeight = 480;  // Before display scaling.
 
-enum class Screen { Welcome };
-enum Press { kCloseWindow, kMinimizeWindow, kInstall, kCustomize };
+enum class Screen { Welcome, Options };
+enum Press {
+    kCloseWindow, kMinimizeWindow, kInstall, kCustomize, kBack, kBrowse,
+    kDesktop, kStartMenu, kAtSignIn,  // The checkboxes, in the order of Setup::chosen.
+};
 
 struct Setup {
     Screen screen = Screen::Welcome;
@@ -27,6 +30,7 @@ struct Setup {
     int hovered = -1;
     float scale = 1;
     HICON icon = nullptr;
+    bool chosen[3] = {true, true, false};
 } setup;
 
 // A button whose press is told apart by its number.
@@ -57,13 +61,47 @@ void welcome(ui::View& view) {
     button(view, SkRect::MakeXYWH(middle - 120, 358, 240, 36), "Customize", kCustomize);
 }
 
+void checkbox(ui::View& view, float x, float y, const std::string& label, Press press) {
+    const bool on = setup.chosen[press - kDesktop];
+    const SkRect row = SkRect::MakeXYWH(x - 8, y - 6, 320, 32);
+    if (view.hit(row, ui::Action::Continue, press))
+        ui::round(view.canvas, row, 8, view.hover(colors().raised));
+    const SkRect mark = SkRect::MakeXYWH(x, y, 20, 20);
+    ui::box(view.canvas, mark, 6, on ? colors().accent : colors().card,
+            on ? colors().accent : colors().raisedHover);
+    if (on) ui::icon(view.canvas, ui::kCheck, x + 3, y + 3, 14, ui::kWhite);
+    ui::text(view.canvas, label, x + 34, y + 15, ui::font(14), colors().text);
+}
+
+void options(ui::View& view) {
+    SkCanvas& canvas = view.canvas;
+    ui::text(canvas, "Customize", 48, 76, ui::font(24, true), colors().text);
+    ui::text(canvas, "Where it goes, and how you open it.", 48, 102, ui::font(14), colors().muted);
+
+    ui::text(canvas, "Install location", 48, 150, ui::font(13, true), colors().text);
+    const SkRect field = SkRect::MakeXYWH(48, 162, 512, 38);
+    ui::box(canvas, field, 9, colors().card, colors().border);
+    ui::icon(canvas, ui::kFolder, 60, 173, 16, colors().muted);
+    ui::text(canvas, "%LOCALAPPDATA%\\Programs\\T3 Code Native", 86, 186, ui::font(13.5f),
+             colors().text);
+    button(view, SkRect::MakeXYWH(570, 162, 102, 38), "Browse", kBrowse);
+
+    checkbox(view, 48, 232, "Desktop shortcut", kDesktop);
+    checkbox(view, 48, 270, "Start menu shortcut", kStartMenu);
+    checkbox(view, 48, 308, "Open when I sign in", kAtSignIn);
+
+    button(view, SkRect::MakeXYWH(48, 390, 100, 38), "Back", kBack);
+    button(view, SkRect::MakeXYWH(532, 390, 140, 38), "Install", kInstall, true);
+}
+
 void draw(SkCanvas& canvas) {
     setup.frame = {};
     ui::View view{canvas, setup.frame, setup.model, setup.hovered, -1};
     canvas.clear(colors().background);
     ui::box(canvas, SkRect::MakeWH(kWidth, kHeight).makeInset(0.5f, 0.5f), 0, colors().background,
             colors().border);
-    welcome(view);
+    if (setup.screen == Screen::Welcome) welcome(view);
+    else options(view);
     ui::centered(canvas, "Preview \xC2\xB7 nothing is installed yet", kWidth / 2.0f, kHeight - 20,
                  ui::font(12), colors().dim);
     windowButton(view, kWidth - 82, ui::kStop, kMinimizeWindow);  // Drawn as a dash.
@@ -116,6 +154,10 @@ int hitAt(LPARAM position) {
 void press(HWND window, int which) {
     if (which == kCloseWindow) DestroyWindow(window);
     else if (which == kMinimizeWindow) ShowWindow(window, SW_MINIMIZE);
+    else if (which == kCustomize) setup.screen = Screen::Options;
+    else if (which == kBack) setup.screen = Screen::Welcome;
+    else if (which >= kDesktop) setup.chosen[which - kDesktop] ^= true;
+    setup.hovered = -1;
     InvalidateRect(window, nullptr, FALSE);
 }
 
