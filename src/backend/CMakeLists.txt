@@ -1,4 +1,4 @@
-add_library(backend STATIC main.cpp providers.cpp library.cpp process.cpp agent.cpp terminal.cpp voice.cpp live.cpp tailnet.cpp git.cpp)
+add_library(backend STATIC main.cpp providers.cpp library.cpp process.cpp agent.cpp terminal.cpp voice.cpp live.cpp tailnet.cpp git.cpp github.cpp)
 
 # Windows 10 is the oldest supported version.
 target_compile_definitions(backend PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX)
