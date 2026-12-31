@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "library.h"
+#include "voice.h"
 
 namespace live {
 namespace {
@@ -54,6 +55,11 @@ bool alive(unsigned long pid, const std::string& started) {
     return std::to_string(time) == started;
 }
 
+bool ownVoice(const std::string& cwd) {
+    const std::u8string folder = fs::path(voice::folder()).u8string();
+    return _stricmp(cwd.c_str(), reinterpret_cast<const char*>(folder.c_str())) == 0;
+}
+
 std::vector<Session> scan() {
     std::vector<Session> found;
     std::error_code error;
@@ -69,6 +75,7 @@ std::vector<Session> scan() {
         s.id = data["sessionId"].str();
         s.name = data["name"].str();
         s.cwd = data["cwd"].str();
+        if (ownVoice(s.cwd)) continue;  // The hidden session that takes dictation.
         s.status = data["status"].str();
         s.waitingFor = data["waitingFor"].str();
         s.entrypoint = data["entrypoint"].str();
