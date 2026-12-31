@@ -1,4 +1,4 @@
-// The twilight sky behind every page: aurora ribbons, stars and drifting clouds.
+// The sky behind every page: a ringed sun, stars and layered hills.
 const stars = Array.from({ length: 90 }, (_, i) => ({
   left: `${(i * 61.8) % 100}%`,
   top: `${(i * 37.3) % 70}%`,
@@ -11,9 +11,7 @@ const wave = 'M0 90 C180 30 360 140 560 90 S940 20 1160 80 S1380 130 1440 70 V20
 export default function Sky() {
   return (
     <div className="sky" aria-hidden="true">
-      <div className="ribbon one" />
-      <div className="ribbon two" />
-      <div className="ribbon three" />
+      <div className="sun" />
       {stars.map((s, i) => (
         <i key={i} className="star" style={{ left: s.left, top: s.top, width: s.size, height: s.size, animationDelay: s.delay }} />
       ))}

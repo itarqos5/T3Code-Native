@@ -19,7 +19,10 @@ export default function Layout({ children }) {
         <Sky />
         <header className="bar">
           <Link href="/" className="name">T3 Code <em>Native</em></Link>
-          <span className="unofficial">Unofficial · not affiliated with T3 Tools</span>
+          <span className="right">
+            <span className="unofficial">Unofficial · not affiliated with T3 Tools</span>
+            <a className="repo" href="https://github.com/itarqos5/T3Code-Native">GitHub</a>
+          </span>
         </header>
         {children}
         <footer>
@@ -27,6 +30,7 @@ export default function Layout({ children }) {
             A personal project. It is not made, endorsed or maintained by T3 Tools, Inc., the makers
             of <a href="https://github.com/pingdotgg/t3code" rel="noreferrer">T3 Code</a>, whose
             names are their trademarks. Networking by Tailscale, also not affiliated.
+            Source: <a href="https://github.com/itarqos5/T3Code-Native">github.com/itarqos5/T3Code-Native</a>.
           </p>
         </footer>
       </body>

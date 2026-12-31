@@ -1,4 +1,15 @@
-import AppWindow from './window';
+// Screenshots are of the real app, filled with made-up projects and chats.
+function Shot() {
+  return (
+    <div className="stage">
+      <img className="window" src="/app-chat.png" width="1424" height="892"
+        alt="T3 Code Native: a list of chats beside a conversation about adding a dark mode" />
+      <div className="tile claude">Claude Code</div>
+      <div className="tile codex">Codex</div>
+      <div className="tile memory"><b>≈ 50 MB</b> idle</div>
+    </div>
+  );
+}
 
 const processes = [
   ['T3Native.exe', 'the window', '≈ 35 MB', 'always'],
@@ -24,10 +35,10 @@ export default function Home() {
           </p>
           <div className="buttons">
             <a className="go" href="#pairing">Pair your PCs</a>
-            <a className="quiet" href="#runs">See what it runs</a>
+            <a className="quiet" href="https://github.com/itarqos5/T3Code-Native">GitHub repository</a>
           </div>
         </div>
-        <AppWindow />
+        <Shot />
       </section>
 
       <p className="shout" aria-label="No Electron. No browser.">
@@ -51,6 +62,13 @@ export default function Home() {
         </table>
         <small>Memory figures were measured on one PC and will differ on yours.</small>
       </figure>
+
+      <section className="second">
+        <h2>Reach your PC from another one</h2>
+        <p>T3 Connect is built in. No router settings and nothing else to install.</p>
+        <img src="/app-connect.png" width="1424" height="892" loading="lazy"
+          alt="The T3 Connect page in the app, with three steps: turn it on, sign in, connect" />
+      </section>
 
       <section className="split">
         <h2>Your chats, where you left them</h2>
