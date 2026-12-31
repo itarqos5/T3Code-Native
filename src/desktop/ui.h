@@ -313,6 +313,7 @@ struct Model {
     int accent = 0;  // Which theme.
     bool wideChat = false;
     int sidebarWidth = 256;  // As dragged; drawn narrower when the window is small.
+    int sidebarProvider = 0;  // Whose chats the sidebar lists: 0 for all, else the provider plus one.
     bool confirmRemove = true;
     int pendingRemove = -1;  // Project waiting for "Confirm".
     int settingsPage = 0;
@@ -357,7 +358,7 @@ struct Model {
 enum class Action {
     None, SignIn, Detect, Continue,
     ToggleSource, Import, SkipImport, ImportBack,
-    SelectProject, AllProjects, ShowProjects, SelectThread, Search, ClearSearch, AddFolder,
+    FilterProvider, SelectProject, AllProjects, ShowProjects, SelectThread, Search, ClearSearch, AddFolder,
     ToggleSidebar, TogglePanel, ToggleTheme, OpenSettings, CloseSettings, SetTheme,
     SetAccent, SettingsPage, ProviderTab, ToggleSetting, ResetDefaults,
     OpenMenu, PickMenu, CloseMenu, Palette, PaletteProjects, ClosePalette, ShowArchived, Send, Stop, NewThread, Archive, Restore,

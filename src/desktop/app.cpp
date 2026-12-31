@@ -125,7 +125,8 @@ std::vector<Number> numbers() {
     return {{"accent", &m.accent, ui::kThemes - 1}, {"uiScale", &m.uiScale, 3},
             {"textSize", &m.textSize, 3}, {"sendKey", &m.sendKey, 1},
             {"provider", &m.provider, ui::kProviderCount - 1}, {"access", &m.access, 2},
-            {"sidebarWidth", &m.sidebarWidth, 480}, {"usageAllowed", &m.usageAllowed, 15}};
+            {"sidebarWidth", &m.sidebarWidth, 480}, {"usageAllowed", &m.usageAllowed, 15},
+            {"sidebarProvider", &m.sidebarProvider, ui::kProviderCount}};
 }
 
 void saveSettings() {
@@ -939,6 +940,11 @@ void act(HWND window, Action action, int arg) {
             model.screen = Screen::Main;
             model.sidebarScroll = model.motion.sidebarScroll = 0;
             updateBranch();
+            break;
+        case Action::FilterProvider:
+            model.sidebarProvider = arg;
+            model.sidebarScroll = model.motion.sidebarScroll = 0;
+            saveSettings();
             break;
         case Action::ShowProjects:
             model.allProjects = !model.allProjects;

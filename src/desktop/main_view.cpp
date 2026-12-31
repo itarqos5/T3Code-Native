@@ -81,6 +81,7 @@ void sidebarList(View& view, const SkRect& clip) {
     for (size_t i = 0; i < model.threads.size(); ++i) {
         const Thread& thread = model.threads[i];
         if ((filter && thread.project != *filter) || archivedThread(model, thread)) continue;
+        if (model.sidebarProvider && providerOf(thread.source) != model.sidebarProvider - 1) continue;
         any = true;
         if (y + 78 > clip.top() && y < clip.bottom()) {  // Rows out of view cost nothing.
             const bool selected = !model.pageShown() && static_cast<int>(i) == model.thread;
@@ -119,10 +120,48 @@ void sidebarList(View& view, const SkRect& clip) {
         y += 80;
     }
     if (!any) {
-        text(canvas, "No threads here yet.", 18, y + 22, font(13), colors().muted);
+        const std::string none =
+            model.sidebarProvider
+                ? "No " + std::string(kProviderNames[model.sidebarProvider - 1]) + " chats here."
+                : "No threads here yet.";
+        text(canvas, fit(none, font(13), width - 36), 18, y + 22, font(13), colors().muted);
         y += 34;
     }
     view.frame.sidebarMax = std::max(0.0f, y + model.motion.sidebarScroll - clip.bottom() + 8);
+}
+
+// One button per agent that has chats, to list only those. Returns the height it took.
+float providerChips(View& view, float y) {
+    SkCanvas& canvas = view.canvas;
+    const Model& model = view.model;
+    bool has[kProviderCount] = {};
+    for (const Thread& thread : model.threads)
+        if (const int p = providerOf(thread.source); p >= 0) has[p] = true;
+    int agents = 0;
+    for (const bool one : has) agents += one;
+    if (agents < 2 && !model.sidebarProvider) return 0;  // Nothing to tell apart.
+
+    float x = 8;
+    const auto chip = [&](int value, float width) {
+        const SkRect r = SkRect::MakeXYWH(x, y, width, 26);
+        const bool hot = view.hit(r, Action::FilterProvider, value);
+        if (model.sidebarProvider == value) box(canvas, r, 8, colors().raised, colors().border);
+        else if (hot) round(canvas, r, 8, view.hover(colors().raised));
+        x += width + 4;
+        return r;
+    };
+    const SkRect all = chip(0, 38);
+    text(canvas, "All", all.left() + 11, y + 17.5f, font(12, true),
+         model.sidebarProvider ? colors().muted : colors().text);
+    for (int p = 0; p < kProviderCount; ++p) {
+        if (!has[p] && model.sidebarProvider != p + 1) continue;
+        const SkRect r = chip(p + 1, 34);
+        logo(canvas, static_cast<Provider>(p), r.left() + 10, y + 6, 14,
+             p == kClaude                     ? kClaudeOrange
+             : model.sidebarProvider == p + 1 ? colors().text
+                                              : colors().muted);
+    }
+    return 32;
 }
 
 void sidebar(View& view, float height) {
@@ -156,16 +195,16 @@ void sidebar(View& view, float height) {
     icon(canvas, kMonitor, 17, 101, 15, model.connect ? colors().text : colors().muted);
     text(canvas, "T3 Connect", 40, 114, font(14, true), model.connect ? colors().text : colors().muted);
 
-    float top = 132;
+    float top = 130 + providerChips(view, 130);
     if (model.project >= 0 && model.project < static_cast<int>(model.projects.size())) {
         const Project& project = model.projects[model.project];
-        const SkRect chip = SkRect::MakeXYWH(8, 130, sidebarWidth - 17, 28);
+        const SkRect chip = SkRect::MakeXYWH(8, top, sidebarWidth - 17, 28);
         if (view.hit(chip, Action::AllProjects)) round(canvas, chip, 8, view.hover(colors().raised));
-        badge(canvas, project.name, 18, 135);
-        text(canvas, fit(project.name, font(13, true), sidebarWidth - 90), 40, 149, font(13, true),
+        badge(canvas, project.name, 18, top + 5);
+        text(canvas, fit(project.name, font(13, true), sidebarWidth - 90), 40, top + 19, font(13, true),
              colors().text);
-        icon(canvas, kCross, sidebarWidth - 32, 138, 12, colors().muted);
-        top = 164;
+        icon(canvas, kCross, sidebarWidth - 32, top + 8, 12, colors().muted);
+        top += 34;
     }
 
     const SkRect list = SkRect::MakeLTRB(0, top, sidebarWidth - 1, height - 84);
