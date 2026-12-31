@@ -1,6 +1,6 @@
 // Setup's window: installs, updates and removes T3 Code Native (install.cpp does the work).
-//   T3Setup-x.y.z.exe                  the screens
-//   T3Setup-x.y.z.exe --silent         install or update with the choices made last time
+//   T3Setup-<version>.exe                the screens
+//   T3Setup-<version>.exe --silent        install or update with the choices made last time
 //   Uninstall.exe --uninstall [--silent]
 
 #include <windows.h>
@@ -87,19 +87,24 @@ void welcome(ui::View& view) {
     const float middle = kWidth / 2.0f;
     const std::string mine = narrow(install::version()), theirs = narrow(setup.installed.version);
     const int order = setup.installed.found ? install::compare(setup.installed.version, install::version()) : 0;
+    // Setup never goes backwards: with this version or a newer one installed, there is nothing to do.
+    const bool latest = setup.installed.found && order >= 0;
     const std::string note = !setup.installed.found ? "A small, fast home for Claude Code and Codex."
-                             : order < 0 ? "Version " + theirs + " is installed. Your settings and chats stay."
-                             : order > 0 ? "A newer version, " + theirs + ", is already installed."
-                                         : "This version is already installed.";
-    const std::string go = !setup.installed.found ? "Install"
-                           : order < 0 ? "Update to " + mine
-                           : order > 0 ? "Install " + mine + " anyway"
-                                       : "Reinstall";
-    ui::centered(canvas, "T3 Code Native", middle, 232, ui::font(30, true), colors().text);
+                             : latest ? "Version " + theirs + " is installed."
+                                      : "Version " + theirs + " is installed. Your settings and chats stay.";
+    ui::centered(canvas, latest ? "You have the latest version" : "T3 Code Native", middle, 232,
+                 ui::font(latest ? 26.0f : 30.0f, true), colors().text);
     ui::centered(canvas, note, middle, 262, ui::font(14.5f), colors().muted);
-    button(view, SkRect::MakeXYWH(middle - 120, 302, 240, 42), go, kInstall, true);
-    button(view, SkRect::MakeXYWH(middle - 120, 354, 240, 36), "Customize", kCustomize);
-    if (setup.running)
+    if (latest) {
+        button(view, SkRect::MakeXYWH(middle - 120, 302, 240, 42), "Close", kCloseWindow, true);
+        if (order == 0)  // The same version can be put back, should a file have gone missing.
+            button(view, SkRect::MakeXYWH(middle - 120, 354, 240, 36), "Reinstall", kInstall);
+    } else {
+        button(view, SkRect::MakeXYWH(middle - 120, 302, 240, 42),
+               setup.installed.found ? "Update to " + mine : "Install", kInstall, true);
+        button(view, SkRect::MakeXYWH(middle - 120, 354, 240, 36), "Customize", kCustomize);
+    }
+    if (setup.running && (!latest || order == 0))
         ui::centered(canvas, "T3 Code Native is open. It will close while this runs.", middle, 418,
                      ui::font(12.5f), colors().warning);
 }
@@ -513,6 +518,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     setup.removing = uninstall;
     if (silent) {
         const install::Progress quiet = [](float, const wchar_t*) {};
+        const bool newer = setup.installed.found &&
+                           install::compare(setup.installed.version, install::version()) > 0;
+        if (newer && !uninstall) return 0;  // Kept as it is.
         return (uninstall ? install::remove(quiet) : install::run(setup.choices, quiet)).empty() ? 0 : 1;
     }
     setup.running = setup.installed.found && install::appRunning(setup.choices.folder);
