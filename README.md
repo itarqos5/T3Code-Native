@@ -10,6 +10,9 @@ This is a personal project and is not affiliated with T3 Code or its authors. It
 - **See sessions already running in your terminals.** Open one to read along, send it messages, answer its permission prompts and stop it.
 - **Bring your history with you.** Conversations from Claude Code, Codex, T3 Code, OpenCode and Kilo are listed by project.
 - **Attach images and files** with the paperclip, Ctrl+V or drag and drop.
+- **Queue messages** while the agent is busy; they send when it finishes.
+- **Add projects** by typing a path and browsing folders, or through Explorer.
+- **Long chats open at once:** the newest messages show first and the rest loads behind them.
 - **A chat view like T3 Code's:** Markdown, tables, code blocks with copy buttons, steps folded away, text selection, middle-click scrolling.
 - **The extras:** command palette, light and dark themes, a resizable sidebar, voice input, and a snowy Christmas theme.
 
