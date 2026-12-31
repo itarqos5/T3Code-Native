@@ -171,7 +171,7 @@ bool render(HWND window, HDC screen, bool printing) {
                             state.run.key;
     model.running = state.run.active;
     // The message box only shows when the screen is at rest; until then its text is drawn.
-    model.editorShown = !printing && model.screen == ui::Screen::Main && !model.connect && !model.searching &&
+    model.editorShown = !printing && model.screen == ui::Screen::Main && !model.pageShown() && !model.searching &&
                         model.link.requests.empty() &&
                         model.menu == ui::Menu::None && win.ghostLeft == 0 && model.motion.enter >= 1;
 
@@ -402,7 +402,7 @@ void startScrolling(HWND window, LPARAM position) {
     if (model.menu != ui::Menu::None || model.searching) return;
     if (frame.sidebar.contains(x, y)) {
         win.offset = &model.sidebarScroll, win.limit = frame.sidebarMax, win.direction = 1;
-    } else if (model.screen == ui::Screen::Main && !model.connect) {  // The chat counts from its end.
+    } else if (model.screen == ui::Screen::Main && !model.pageShown()) {  // The chat counts from its end.
         win.offset = &model.chatScroll, win.limit = frame.contentMax, win.direction = -1;
     } else {
         win.offset = &model.pageScroll, win.limit = frame.contentMax, win.direction = 1;
@@ -467,7 +467,7 @@ void scroll(HWND window, WPARAM wparam, LPARAM lparam) {
         model.paneScroll = std::clamp(model.paneScroll - delta, 0.0f, frame.paneMax);
     else if (frame.sidebar.contains(x, y))
         model.sidebarScroll = std::clamp(model.sidebarScroll - delta, 0.0f, frame.sidebarMax);
-    else if (model.screen == ui::Screen::Main && !model.connect)  // The chat counts from its end.
+    else if (model.screen == ui::Screen::Main && !model.pageShown())  // The chat counts from its end.
         model.chatScroll = std::clamp(model.chatScroll + delta, 0.0f, frame.contentMax);
     else
         model.pageScroll = std::clamp(model.pageScroll - delta, 0.0f, frame.contentMax);

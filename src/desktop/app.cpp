@@ -501,6 +501,7 @@ void setMessages(const json::Value& answer) {
 void openThread(HWND window, int index) {
     ui::Model& model = state.model;
     model.connect = false;
+    model.hub = ui::Hub::None;
     model.thread = index;
     model.newThread = index < 0;  // With nothing open, the screen offers a new thread.
     model.messages.clear();
@@ -931,6 +932,7 @@ void act(HWND window, Action action, int arg) {
             break;
         case Action::SelectThread: openThread(window, arg); break;
         case Action::OpenConnect:
+            model.hub = ui::Hub::None;
             model.connect = true;
             model.pageScroll = model.motion.pageScroll = 0;
             model.confirmSignOut = model.linkCopied = false;
@@ -1147,6 +1149,12 @@ void act(HWND window, Action action, int arg) {
             SetFocus(window);
             break;
         case Action::CloseMenu: break;
+        case Action::OpenPulls:
+        case Action::OpenIssues:
+        case Action::HubState:
+        case Action::HubRefresh:
+        case Action::HubOpen:
+        case Action::HubCheckout: hubAction(window, action, arg); break;
         case Action::ToggleDiff:
         case Action::ClosePane:
         case Action::GitRefresh:
@@ -1668,6 +1676,8 @@ void onReply(HWND window, const Reply& reply) {
         case Kind::Event:
             onEvent(window, reply);
             break;
+        case Kind::Hub:
+        case Kind::HubDone: onHubReply(window, reply); break;
         case Kind::Git:
         case Kind::GitDone:
             onGitReply(reply);
@@ -1738,7 +1748,7 @@ void onEscape(HWND window) {
     else if (!state.dictation.id.empty()) run(window, Action::Voice, 0);
     else if (state.model.menu != ui::Menu::None) run(window, Action::CloseMenu, 0);
     else if (state.model.screen == Screen::Settings) run(window, Action::CloseSettings, 0);
-    else if (viewingRun() && !state.model.connect) run(window, Action::Stop, 0);
+    else if (viewingRun() && !state.model.pageShown()) run(window, Action::Stop, 0);
     else SetFocus(window);
 }
 
@@ -1840,7 +1850,7 @@ bool copySelection(HWND window) {
 
 bool pasteFiles(HWND window) {
     ui::Model& model = state.model;
-    if (model.screen != Screen::Main || model.connect || !attach::clipboardHasFiles()) return false;
+    if (model.screen != Screen::Main || model.pageShown() || !attach::clipboardHasFiles()) return false;
     for (std::string& path : attach::fromClipboard(window, dataFolder()))
         if (model.attachments.size() < 20) model.attachments.push_back(std::move(path));
     redraw(window);
@@ -1855,7 +1865,7 @@ void dropFiles(HWND window, HDROP drop) {
         if (DragQueryFileW(drop, i, path, MAX_PATH)) files.emplace_back(path);
     }
     DragFinish(drop);
-    if (state.model.screen != Screen::Main || state.model.connect) return;
+    if (state.model.screen != Screen::Main || state.model.pageShown()) return;
     addFiles(files);
     redraw(window);
 }

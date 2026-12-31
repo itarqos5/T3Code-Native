@@ -81,7 +81,7 @@ enum class Menu {
 };
 
 // The text boxes drawn by the app itself. The message box is a real Windows one instead.
-enum class Field { None = -1, Commit, Branch, kCount };
+enum class Field { None = -1, Commit, Branch, HubSearch, kCount };
 
 struct TextBox {
     std::string text;
@@ -109,6 +109,23 @@ struct Git {
     std::string message;  // What git said last.
     bool failed = false;
     int version = 0;  // Bumped when the files change.
+};
+
+// The pull request and issue pages, shown in place of the chat.
+enum class Hub { None, Pulls, Issues };
+
+struct HubItem {
+    std::string repo, path, title, author, updated, url, state, branch;
+    int number = 0;
+    bool draft = false;
+};
+
+struct HubData {
+    std::vector<HubItem> items;
+    int state = 0;  // Open, closed, all.
+    bool loading = false, loaded = false;
+    int repos = 0;
+    std::string error, message;
 };
 
 enum class Screen { Accounts, Import, Main, Settings };
@@ -160,6 +177,9 @@ struct Link {
 
 struct Model {
     Screen screen = Screen::Accounts;
+    Hub hub = Hub::None;
+    HubData hubData;
+    bool pageShown() const { return connect || hub != Hub::None; }  // In place of the chat.
     Pane pane = Pane::None;
     Git git;
     float paneScroll = 0;  // From the top.
@@ -271,6 +291,7 @@ enum class Action {
     ConnectSignOut, ConnectCopy, OpenLink,
     ToggleWork, CopyMessage, CopyCode, ChatBottom, RemoveAttachment, OpenImage, Answer, Interrupt, QueueNow, QueueRemove,
     AddHere, BrowseInto, BrowseUp, PickFolder,
+    OpenPulls, OpenIssues, HubState, HubRefresh, HubOpen, HubCheckout,
     FocusField, ToggleDiff, ClosePane, GitRefresh, GitOpenFile, GitStage, GitCommit, GitPull, GitPush,
 };
 

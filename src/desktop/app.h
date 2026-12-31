@@ -27,7 +27,7 @@ constexpr UINT_PTR kScreenTimer = 6;  // Mirrors the viewed session's terminal.
 constexpr UINT_PTR kConnectTimer = 7;  // Watches T3 Connect while it is on.
 
 enum class Kind { Accounts, Sources, Library, Imported, Messages, Models, Diagnostics, Event, Ended,
-                  Heard, Silent, Changes, Git, GitDone, Live, LiveMessages, Typed, Terminal, Earlier, Connect, Asked };
+                  Heard, Silent, Changes, Git, GitDone, Hub, HubDone, Live, LiveMessages, Typed, Terminal, Earlier, Connect, Asked };
 
 struct Reply {
     Kind kind;
@@ -101,6 +101,10 @@ bool gitAction(HWND window, ui::Action action, int arg);
 void pickBranch(HWND window, int index);
 void onGitReply(const Reply& reply);
 void submitBranch(HWND window);
+
+// hub.cpp
+void hubAction(HWND window, ui::Action action, int arg);
+void onHubReply(HWND window, const Reply& reply);
 
 // fields.cpp
 void onFieldChar(HWND window, wchar_t c);

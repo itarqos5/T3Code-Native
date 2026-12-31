@@ -82,7 +82,7 @@ void sidebarList(View& view, const SkRect& clip) {
         if ((filter && thread.project != *filter) || archivedThread(model, thread)) continue;
         any = true;
         if (y + 78 > clip.top() && y < clip.bottom()) {  // Rows out of view cost nothing.
-            const bool selected = !model.connect && static_cast<int>(i) == model.thread;
+            const bool selected = !model.pageShown() && static_cast<int>(i) == model.thread;
             rowBackground(view, SkRect::MakeXYWH(8, y, width - 17, 78), clip, Action::SelectThread,
                           static_cast<int>(i), selected);
             const std::string project = folderName(thread.project);
@@ -186,6 +186,8 @@ void sidebar(View& view, float height) {
     canvas.restore();
     view.iconButton(10, height - 38, kGear, Action::OpenSettings);
     view.iconButton(46, height - 38, colors().dark ? kSun : kMoon, Action::ToggleTheme);
+    view.iconButton(sidebarWidth - 74, height - 38, kPullRequest, Action::OpenPulls, model.hub == Hub::Pulls);
+    view.iconButton(sidebarWidth - 38, height - 38, kIssue, Action::OpenIssues, model.hub == Hub::Issues);
 }
 
 void header(View& view, float left, float width) {
@@ -195,6 +197,10 @@ void header(View& view, float left, float width) {
     if (!model.sidebarOpen) {
         view.iconButton(left + 10, 12, kSidebarToggle, Action::ToggleSidebar);
         x = left + 52;
+    }
+    if (model.hub != Hub::None) {
+        text(canvas, model.hub == Hub::Pulls ? "Pull requests" : "Issues", x, 31, font(14, true), colors().text);
+        return;
     }
     if (model.connect) {
         text(canvas, "T3 Connect", x, 31, font(14, true), colors().text);
@@ -528,7 +534,7 @@ void drawMain(View& view, float width, float height) {
             canvas.drawRect(SkRect::MakeLTRB(left - 2, 0, left, height), fill(colors().accent));
     }
     // A pane beside the chat takes about half; in a narrow window it takes all of it.
-    const bool paned = !model.connect && model.pane != Pane::None && shownProject(model) >= 0;
+    const bool paned = !model.pageShown() && model.pane != Pane::None && shownProject(model) >= 0;
     float paneWidth = paned ? std::clamp((width - left) * 0.48f, 380.0f, 780.0f) : 0;
     if (paned && width - left - paneWidth < 420) paneWidth = width - left;
     const bool covered = paned && paneWidth >= width - left;
@@ -537,6 +543,10 @@ void drawMain(View& view, float width, float height) {
         drawDiff(view, SkRect::MakeLTRB(width - paneWidth, kHeaderHeight, width, height));
         if (covered) return;
         width -= paneWidth;
+    }
+    if (model.hub != Hub::None) {
+        drawHub(view, left, width, height);
+        return;
     }
     if (model.connect) {
         drawConnect(view, left, width, height);
