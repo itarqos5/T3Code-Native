@@ -24,9 +24,10 @@ constexpr UINT_PTR kSnowTimer = 3;
 constexpr UINT_PTR kScrollTimer = 4;  // Middle-click scrolling.
 constexpr UINT_PTR kLiveTimer = 5;    // Looks for running Claude Code sessions.
 constexpr UINT_PTR kScreenTimer = 6;  // Mirrors the viewed session's terminal.
+constexpr UINT_PTR kConnectTimer = 7;  // Watches T3 Connect while it is on.
 
 enum class Kind { Accounts, Sources, Library, Imported, Messages, Models, Diagnostics, Event, Ended,
-                  Heard, Silent, Changes, Live, LiveMessages, Typed, Terminal, Earlier };
+                  Heard, Silent, Changes, Live, LiveMessages, Typed, Terminal, Earlier, Connect, Asked };
 
 struct Reply {
     Kind kind;
@@ -57,6 +58,9 @@ struct Dictation {
 
 struct State {
     bool askingLive = false;
+    bool askingConnect = false;
+    bool sawConnect = false;    // Asked at least once, to learn whether it is on.
+    std::string connectReply;   // The last answer, to redraw only on news.
     bool readingLive = false;
     bool readingScreen = false;
     std::map<std::string, ULONGLONG> typedAt;  // When a queued message last went to a session.
@@ -94,6 +98,7 @@ void onRunTimer(HWND window);
 void keepSettings();  // Writes settings.json.
 void onLiveTimer(HWND window);
 void onScreenTimer(HWND window);
+void onConnectTimer(HWND window);
 void selectAllChat(HWND window);
 bool copySelection(HWND window);  // False when nothing is selected in the chat.
 bool pasteFiles(HWND window);     // False when the clipboard holds no files or picture.

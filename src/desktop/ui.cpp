@@ -467,15 +467,23 @@ Frame draw(SkCanvas& canvas, float width, float height, const Model& model, int 
     const float rise = (1 - easeOut(model.motion.enter)) * 18;
     canvas.save();
     canvas.translate(0, rise);
+    // While a PC is asking to come in, nothing behind the question reacts to the mouse.
+    const bool asked = !model.link.requests.empty() &&
+                       (model.screen == Screen::Main || model.screen == Screen::Settings);
+    View behind{canvas, frame, model, asked ? -1 : hovered, asked ? -1 : focused};
     switch (model.screen) {
-        case Screen::Accounts: accounts(view, width, height); break;
-        case Screen::Import: importer(view, width, height); break;
-        case Screen::Main: drawMain(view, width, height); break;
-        case Screen::Settings: drawSettings(view, width, height); break;
+        case Screen::Accounts: accounts(behind, width, height); break;
+        case Screen::Import: importer(behind, width, height); break;
+        case Screen::Main: drawMain(behind, width, height); break;
+        case Screen::Settings: drawSettings(behind, width, height); break;
     }
     view.focusRing();
     if (model.menu != Menu::None) popup(view, width, height - rise);
     if (model.searching) palette(view, width, height - rise);
+    if (asked) {
+        frame = Frame{};
+        drawRequest(view, width, height - rise);
+    }
     canvas.restore();
     if (colors().christmas) lights(canvas, width);
     return frame;

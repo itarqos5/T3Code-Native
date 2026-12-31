@@ -172,6 +172,7 @@ bool render(HWND window, HDC screen, bool printing) {
     model.running = state.run.active;
     // The message box only shows when the screen is at rest; until then its text is drawn.
     model.editorShown = !printing && model.screen == ui::Screen::Main && !model.connect && !model.searching &&
+                        model.link.requests.empty() &&
                         model.menu == ui::Menu::None && win.ghostLeft == 0 && model.motion.enter >= 1;
 
     auto surface = SkSurfaces::WrapPixels(SkImageInfo::MakeN32Premul(win.width, win.height),
@@ -722,6 +723,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             if (wparam == kScrollTimer) onScrollTimer(window);
             if (wparam == kLiveTimer) onLiveTimer(window);
             if (wparam == kScreenTimer) onScreenTimer(window);
+            if (wparam == kConnectTimer) onConnectTimer(window);
             if (wparam == kSnowTimer && win.memory)
                 snow::step(window, static_cast<uint32_t*>(win.pixels), win.memory, scaleOf(window));
             return 0;
@@ -839,6 +841,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     DragAcceptFiles(window, TRUE);
     SetTimer(window, kLiveTimer, 1000, nullptr);
     SetTimer(window, kScreenTimer, 350, nullptr);
+    SetTimer(window, kConnectTimer, 2000, nullptr);
     ShowWindow(window, win.offScreen ? SW_SHOWNOACTIVATE : show);
     updateSnow(window);
 

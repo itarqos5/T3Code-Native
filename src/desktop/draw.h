@@ -95,6 +95,8 @@ bool continuable(const Model& model);
 constexpr const char* kPlaceholder = "Ask anything. @ files, $ skills, / commands";
 
 void drawMain(View& view, float width, float height);
+void drawConnect(View& view, float left, float width);
+void drawRequest(View& view, float width, float height);  // A PC is asking to come in.
 
 // A message with attachments ends in this line, then one path per line.
 inline constexpr std::string_view kAttached = "\n\nAttached files:\n";

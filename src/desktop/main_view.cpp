@@ -543,7 +543,10 @@ void drawMain(View& view, float width, float height) {
             canvas.drawRect(SkRect::MakeLTRB(left - 2, 0, left, height), fill(colors().accent));
     }
     header(view, left, width);
-    if (model.connect) return;  // Nothing on that page yet.
+    if (model.connect) {
+        drawConnect(view, left, width);
+        return;
+    }
 
     // The panel is shown only when the chat stays wide enough next to it.
     const bool hasProject = shownProject(model) >= 0;

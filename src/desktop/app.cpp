@@ -137,6 +137,12 @@ void post(const wchar_t* path, std::string body = {}) {
     }).detach();
 }
 
+std::string addressBody(const std::string& address) {
+    json::Value body = json::Value::object();
+    body.set("address", address);
+    return json::dump(body);
+}
+
 void fetchAccounts(HWND window) {
     if (state.fetching) return;
     state.fetching = true;
@@ -913,7 +919,48 @@ void act(HWND window, Action action, int arg) {
             saveSettings();
             break;
         case Action::SelectThread: openThread(window, arg); break;
-        case Action::OpenConnect: model.connect = true; break;
+        case Action::OpenConnect:
+            model.connect = true;
+            onConnectTimer(window);
+            break;
+        case Action::ConnectSwitch: {
+            const bool on = model.link.state == "off";
+            model.link = {};
+            model.link.state = on ? "starting" : "off";
+            state.connectReply.clear();
+            fetch(window, Kind::Connect, L"POST", on ? L"/connect/on" : L"/connect/off");
+            break;
+        }
+        case Action::ConnectSignIn:  // Only ever a web page.
+            if (model.link.signInUrl.starts_with("https://"))
+                ShellExecuteA(window, "open", model.link.signInUrl.c_str(), nullptr, nullptr,
+                              SW_SHOWNORMAL);
+            break;
+        case Action::ConnectAsk:
+            if (arg >= 0 && arg < static_cast<int>(model.link.devices.size())) {
+                ui::Device& device = model.link.devices[arg];
+                device.answer = "asking";
+                fetch(window, Kind::Asked, L"POST", L"/connect/request",
+                      addressBody(device.address), device.address);
+            }
+            break;
+        case Action::ConnectAllow:
+        case Action::ConnectDeny:
+            if (!model.link.requests.empty()) {
+                state.connectReply.clear();
+                fetch(window, Kind::Connect, L"POST",
+                      action == Action::ConnectAllow ? L"/connect/allow" : L"/connect/deny",
+                      addressBody(model.link.requests.front().address));
+                model.link.requests.erase(model.link.requests.begin());
+            }
+            break;
+        case Action::ConnectRemove:
+            if (arg >= 0 && arg < static_cast<int>(model.link.allowed.size())) {
+                state.connectReply.clear();
+                fetch(window, Kind::Connect, L"POST", L"/connect/remove",
+                      addressBody(model.link.allowed[arg].address));
+            }
+            break;
         case Action::NewThread: startNewThread(window); break;
         case Action::Search: break;
         case Action::ClearSearch: break;
@@ -1387,7 +1434,59 @@ void run(HWND window, ui::Action action, int arg) {
     }
 }
 
+void onConnect(HWND window, const Reply& reply) {
+    state.askingConnect = false;
+    if (reply.status != 200 || reply.body == state.connectReply) return;
+    state.connectReply = reply.body;
+    const json::Value answer = json::parse(reply.body);
+    ui::Model& model = state.model;
+    ui::Link& link = model.link;
+    const std::vector<ui::Device> before = std::move(link.devices);
+    const std::string asking = link.requests.empty() ? "" : link.requests.front().address;
+    link = {};
+    link.state = answer["state"].str();
+    link.signInUrl = answer["authUrl"].str();
+    link.user = answer["user"].str();
+    link.computer = answer["name"].str().substr(0, answer["name"].str().find('.'));
+    if (link.computer.starts_with("t3native-")) link.computer.erase(0, 9);
+    link.error = answer["error"].str();
+    for (const json::Value& peer : answer["peers"].items) {
+        // Only devices running T3 Code Native; t3net names them all this way.
+        if (!peer["name"].str().starts_with("t3native-")) continue;
+        ui::Device device{peer["name"].str().substr(9), peer["ip"].str(), peer["user"].str(),
+                          peer["online"].boolean, {}};
+        for (const ui::Device& old : before)
+            if (old.address == device.address) device.answer = old.answer;
+        link.devices.push_back(std::move(device));
+    }
+    const auto people = [&](const char* key, std::vector<ui::Person>& into) {
+        for (const json::Value& p : answer[key].items)
+            into.push_back({p["ip"].str(), p["computer"].str(), p["login"].str()});
+    };
+    people("requests", link.requests);
+    people("allowed", link.allowed);
+    if (!link.requests.empty() && link.requests.front().address != asking) {
+        // A new question: close what is open, and let no half-typed Enter answer it.
+        model.searching = false;
+        model.menu = ui::Menu::None;
+        SetFocus(window);
+        FlashWindow(window, TRUE);
+    }
+    state.hovered = state.focused = -1;
+    redraw(window);
+}
+
+void onAsked(HWND window, const Reply& reply) {
+    const std::string answer = json::parse(reply.body)["status"].str();
+    for (ui::Device& device : state.model.link.devices)
+        if (device.address == reply.tag) device.answer = answer.empty() ? "unreachable" : answer;
+    redraw(window);
+}
+
 void onReply(HWND window, const Reply& reply) {
+    // T3 Connect's polling runs quietly beside everything else.
+    if (reply.kind == Kind::Connect) return onConnect(window, reply);
+    if (reply.kind == Kind::Asked) return onAsked(window, reply);
     ui::Model& model = state.model;
     const bool ok = reply.status == 200;
     const Screen before = model.screen;
@@ -1550,6 +1649,19 @@ void onLoginTimer(HWND window) {
         if (account.status == ui::Status::SigningIn) return fetchAccounts(window);
 }
 
+void onConnectTimer(HWND window) {
+    const ui::Link& link = state.model.link;
+    // Off and out of sight, there is nothing to watch for.
+    if (state.sawConnect && link.state == "off" && !state.model.connect) return;
+    for (const ui::Device& device : link.devices)
+        if (device.answer == "pending")
+            fetch(window, Kind::Asked, L"POST", L"/connect/request", addressBody(device.address),
+                  device.address);
+    if (state.askingConnect) return;
+    state.askingConnect = state.sawConnect = true;
+    fetch(window, Kind::Connect, L"GET", L"/connect");
+}
+
 void onRunTimer(HWND window) {
     state.model.runSeconds = static_cast<int>((GetTickCount64() - state.run.started) / 1000);
     if (viewingRun()) redraw(window);
@@ -1562,7 +1674,8 @@ void onDraftChanged(HWND window) {
 }
 
 void onEscape(HWND window) {
-    if (!state.dictation.id.empty()) run(window, Action::Voice, 0);
+    if (!state.model.link.requests.empty()) run(window, Action::ConnectDeny, 0);
+    else if (!state.dictation.id.empty()) run(window, Action::Voice, 0);
     else if (state.model.menu != ui::Menu::None) run(window, Action::CloseMenu, 0);
     else if (state.model.screen == Screen::Settings) run(window, Action::CloseSettings, 0);
     else if (viewingRun() && !state.model.connect) run(window, Action::Stop, 0);

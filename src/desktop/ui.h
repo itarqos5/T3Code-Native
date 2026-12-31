@@ -111,9 +111,26 @@ const char* themeName(int theme);
 // The circle shown for a theme: a base color with one glow top right and one bottom left.
 void themeSwatch(int theme, bool dark, SkColor& base, SkColor& above, SkColor& below);
 
+// The T3 Connect page: this PC on the Tailscale network, and the PCs it knows there.
+struct Device {
+    std::string name, address, owner;
+    bool online = false;
+    std::string answer;  // To our asking: "", "asking", "pending", "allowed", "denied" or "unreachable".
+};
+struct Person {
+    std::string address, computer, login;
+};
+struct Link {
+    std::string state = "off";  // Or starting, needs-login, running, error.
+    std::string signInUrl, user, computer, error;
+    std::vector<Device> devices;
+    std::vector<Person> requests, allowed;
+};
+
 struct Model {
     Screen screen = Screen::Accounts;
     bool connect = false;  // The T3 Connect page is shown in place of the chat.
+    Link link;
     Account accounts[kProviderCount];
     std::string error;  // Shown where the failed action was.
 
@@ -212,7 +229,8 @@ enum class Action {
     OpenMenu, PickMenu, CloseMenu, Palette, PaletteProjects, ClosePalette, ShowArchived, Send, Stop, NewThread, Archive, Restore,
     ChooseCommand, ResetCommand, Refresh, Attach, Voice,
     ImportAgain, RemoveProject, RunSetup, OpenFolder, OpenTerminal, CopyPath, OpenDataFolder,
-    OpenConnect, ToggleWork, CopyMessage, CopyCode, ChatBottom, RemoveAttachment, OpenImage, Answer, Interrupt, QueueNow, QueueRemove,
+    OpenConnect, ConnectSwitch, ConnectSignIn, ConnectAsk, ConnectAllow, ConnectDeny, ConnectRemove,
+    ToggleWork, CopyMessage, CopyCode, ChatBottom, RemoveAttachment, OpenImage, Answer, Interrupt, QueueNow, QueueRemove,
     AddHere, BrowseInto, BrowseUp, PickFolder,
 };
 
