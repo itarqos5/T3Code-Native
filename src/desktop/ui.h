@@ -77,7 +77,38 @@ struct ModelChoice {
 enum class Menu {
     None = -1,
     Provider, Model, Effort, Access,  // Also used by Settings for new threads.
-    SendKey, UiScale, TextSize, ClaudeModel, ClaudeEffort, CodexModel, CodexEffort,
+    SendKey, UiScale, TextSize, ClaudeModel, ClaudeEffort, CodexModel, CodexEffort, Branch,
+};
+
+// The text boxes drawn by the app itself. The message box is a real Windows one instead.
+enum class Field { None = -1, Commit, Branch, kCount };
+
+struct TextBox {
+    std::string text;
+    bool all = false;  // Ctrl+A: typing replaces.
+};
+
+// What is open beside the chat.
+enum class Pane { None, Diff };
+
+struct GitFile {
+    std::string path, code;  // M, A, D ...
+    bool staged = false, unstaged = false, open = false;
+    int added = 0, removed = 0;
+    std::vector<std::string> diff;  // Lines, starting with +, -, space or @@.
+};
+
+struct Git {
+    std::string folder;  // Whose status this is.
+    bool loaded = false, repo = false, truncated = false;
+    std::string branch, upstream;
+    int ahead = 0, behind = 0;
+    std::vector<std::string> branches;
+    std::vector<GitFile> files;
+    std::string busy;     // What is being done, while it is.
+    std::string message;  // What git said last.
+    bool failed = false;
+    int version = 0;  // Bumped when the files change.
 };
 
 enum class Screen { Accounts, Import, Main, Settings };
@@ -129,6 +160,11 @@ struct Link {
 
 struct Model {
     Screen screen = Screen::Accounts;
+    Pane pane = Pane::None;
+    Git git;
+    float paneScroll = 0;  // From the top.
+    Field field = Field::None;  // The drawn text box that has the keyboard.
+    TextBox boxes[static_cast<int>(Field::kCount)];
     bool connect = false;  // The T3 Connect page is shown in place of the chat.
     Link link;
     bool confirmSignOut = false;  // "Sign out" was pressed once.
@@ -235,6 +271,7 @@ enum class Action {
     ConnectSignOut, ConnectCopy, OpenLink,
     ToggleWork, CopyMessage, CopyCode, ChatBottom, RemoveAttachment, OpenImage, Answer, Interrupt, QueueNow, QueueRemove,
     AddHere, BrowseInto, BrowseUp, PickFolder,
+    FocusField, ToggleDiff, ClosePane, GitRefresh, GitOpenFile, GitStage, GitCommit, GitPull, GitPush,
 };
 
 struct Hit {
@@ -250,6 +287,8 @@ struct Frame {
     SkRect sidebar = SkRect::MakeEmpty();
     SkRect sidebarEdge = SkRect::MakeEmpty();  // Drag it to resize the sidebar.
     SkRect content = SkRect::MakeEmpty();  // The part the wheel scrolls otherwise.
+    SkRect pane = SkRect::MakeEmpty();     // ... and the pane beside it.
+    float paneMax = 0;
     SkRect editor = SkRect::MakeEmpty();   // Where the message is typed.
     SkRect anchor = SkRect::MakeEmpty();   // The dropdown the open menu belongs to.
     float sidebarMax = 0;

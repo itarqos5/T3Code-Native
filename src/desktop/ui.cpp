@@ -431,6 +431,14 @@ MenuList menuList(const Model& model, Menu menu) {
         case Menu::CodexModel: models(kCodex); break;
         case Menu::ClaudeEffort: efforts(kClaude); break;
         case Menu::CodexEffort: efforts(kCodex); break;
+        case Menu::Branch:
+            for (const std::string& name : model.git.branches) {
+                if (name == model.git.branch) list.current = static_cast<int>(list.labels.size());
+                list.labels.push_back(name);
+            }
+            list.split = static_cast<int>(list.labels.size());
+            list.labels.push_back("New branch\xE2\x80\xA6");
+            break;
         case Menu::None: break;
     }
     return list;

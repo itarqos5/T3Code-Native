@@ -26,20 +26,6 @@
 
 namespace app {
 
-State state;
-
-namespace {
-
-namespace fs = std::filesystem;
-using ui::Action;
-using ui::Screen;
-
-constexpr UINT kPollMs = 2000;
-constexpr ULONGLONG kLoginTimeoutMs = 5 * 60 * 1000;
-constexpr const char* kProviderIds[] = {"claude", "codex"};
-
-// ---- Text ----
-
 std::wstring widen(const std::string& s) {
     const int length = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
     std::wstring out(length, L'\0');
@@ -53,6 +39,36 @@ std::string narrow(const wchar_t* s) {
     WideCharToMultiByte(CP_UTF8, 0, s, -1, out.data(), length, nullptr, nullptr);
     return out;
 }
+
+void fetch(HWND window, Kind kind, const wchar_t* method, const wchar_t* path,
+           std::string body, std::string tag) {
+    std::thread([=] {
+        client::ensureBackend();
+        auto reply = std::make_unique<Reply>(Reply{kind, tag, 0, {}});
+        for (int attempt = 0; attempt < 20; ++attempt) {
+            reply->status = client::request(method, path, &reply->body, body);
+            if (reply->status != 0) break;
+            Sleep(50);  // The backend is still starting.
+        }
+        if (PostMessageW(window, kReplyMessage, 0, reinterpret_cast<LPARAM>(reply.get())))
+            reply.release();
+    }).detach();
+}
+
+
+State state;
+
+namespace {
+
+namespace fs = std::filesystem;
+using ui::Action;
+using ui::Screen;
+
+constexpr UINT kPollMs = 2000;
+constexpr ULONGLONG kLoginTimeoutMs = 5 * 60 * 1000;
+constexpr const char* kProviderIds[] = {"claude", "codex"};
+
+// ---- Text ----
 
 // ---- Settings on disk ----
 
@@ -115,21 +131,6 @@ void saveSettings() {
 // ---- Backend ----
 
 // Asks on a worker thread, so the window never freezes.
-void fetch(HWND window, Kind kind, const wchar_t* method, const wchar_t* path,
-           std::string body = {}, std::string tag = {}) {
-    std::thread([=] {
-        client::ensureBackend();
-        auto reply = std::make_unique<Reply>(Reply{kind, tag, 0, {}});
-        for (int attempt = 0; attempt < 20; ++attempt) {
-            reply->status = client::request(method, path, &reply->body, body);
-            if (reply->status != 0) break;
-            Sleep(50);  // The backend is still starting.
-        }
-        if (PostMessageW(window, kReplyMessage, 0, reinterpret_cast<LPARAM>(reply.get())))
-            reply.release();
-    }).detach();
-}
-
 void post(const wchar_t* path, std::string body = {}) {
     std::thread([path = std::wstring(path), body] {
         client::ensureBackend();
@@ -314,10 +315,14 @@ std::string changesFor;  // The folder the line counts on screen belong to.
 void requestChanges(HWND window) {
     ui::Model& model = state.model;
     const int index = ui::shownProject(model);
+    // The diff pane follows the project, whether or not it is a repository.
+    if (model.pane == ui::Pane::Diff && index >= 0 && model.git.folder != model.projects[index].path)
+        refreshGit(window);
     if (index < 0 || model.branch.empty()) return;
     const std::string& path = model.projects[index].path;
     if (path == changesFor && model.added >= 0) return;
     changesFor = path;
+    if (model.pane == ui::Pane::Diff) refreshGit(window);
     json::Value body = json::Value::object();
     body.set("path", path);
     fetch(window, Kind::Changes, L"POST", L"/changes", json::dump(body), path);
@@ -877,6 +882,7 @@ void pickMenu(HWND window, ui::Menu menu, int index) {
         case ui::Menu::CodexModel: setModel(ui::kCodex); break;
         case ui::Menu::ClaudeEffort: model.effort[ui::kClaude] = kEfforts[index]; break;
         case ui::Menu::CodexEffort: model.effort[ui::kCodex] = kEfforts[index]; break;
+        case ui::Menu::Branch: pickBranch(window, index); break;
         case ui::Menu::None: break;
     }
     saveSettings();
@@ -1135,7 +1141,20 @@ void act(HWND window, Action action, int arg) {
             pickMenu(window, menu, arg);
             break;
         }
-        case Action::CloseMenu: break;  // Handled below, like every other click outside.
+        case Action::FocusField:
+            model.field = static_cast<ui::Field>(arg);
+            model.boxes[arg].all = false;
+            SetFocus(window);
+            break;
+        case Action::CloseMenu: break;
+        case Action::ToggleDiff:
+        case Action::ClosePane:
+        case Action::GitRefresh:
+        case Action::GitOpenFile:
+        case Action::GitStage:
+        case Action::GitCommit:
+        case Action::GitPull:
+        case Action::GitPush: gitAction(window, action, arg); break;  // Handled below, like every other click outside.
         case Action::Send: sendMessage(window); break;
         case Action::Voice: toggleVoice(window); break;
         case Action::Attach:
@@ -1648,6 +1667,11 @@ void onReply(HWND window, const Reply& reply) {
             break;
         case Kind::Event:
             onEvent(window, reply);
+            break;
+        case Kind::Git:
+        case Kind::GitDone:
+            onGitReply(reply);
+            if (reply.kind == Kind::GitDone) refreshGit(window);
             break;
         case Kind::Changes:
             if (ok && reply.tag == changesFor && !model.branch.empty()) {

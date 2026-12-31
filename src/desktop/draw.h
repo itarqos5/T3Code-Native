@@ -101,6 +101,7 @@ bool continuable(const Model& model);
 constexpr const char* kPlaceholder = "Ask anything. @ files, $ skills, / commands";
 
 void drawMain(View& view, float width, float height);
+void drawDiff(View& view, const SkRect& area);
 void drawConnect(View& view, float left, float width, float height);
 void drawRequest(View& view, float width, float height);  // A PC is asking to come in.
 

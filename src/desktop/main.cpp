@@ -463,7 +463,9 @@ void scroll(HWND window, WPARAM wparam, LPARAM lparam) {
         model.paletteIndex = std::max(0, model.paletteIndex + (delta < 0 ? 1 : -1));
         model.paletteIndex = std::min(model.paletteIndex,
                                       static_cast<int>(ui::paletteItems(model).size()) - 1);
-    } else if (frame.sidebar.contains(x, y))
+    } else if (frame.pane.contains(x, y))
+        model.paneScroll = std::clamp(model.paneScroll - delta, 0.0f, frame.paneMax);
+    else if (frame.sidebar.contains(x, y))
         model.sidebarScroll = std::clamp(model.sidebarScroll - delta, 0.0f, frame.sidebarMax);
     else if (model.screen == ui::Screen::Main && !model.connect)  // The chat counts from its end.
         model.chatScroll = std::clamp(model.chatScroll + delta, 0.0f, frame.contentMax);
@@ -580,6 +582,10 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             }
             const float scale = scaleOf(window);
             const float x = GET_X_LPARAM(lparam) / scale, y = GET_Y_LPARAM(lparam) / scale;
+            if (state.model.field != ui::Field::None) {  // A click elsewhere leaves the text box.
+                state.model.field = ui::Field::None;
+                redraw(window);
+            }
             if (onSidebarEdge(window, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam))) {
                 state.model.resizing = true;
                 SetCapture(window);
@@ -658,7 +664,10 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             scroll(window, wparam, lparam);
             return 0;
         case WM_CHAR:
-            onSearchKey(window, static_cast<wchar_t>(wparam));
+            if (state.model.field != ui::Field::None && !state.model.searching)
+                onFieldChar(window, static_cast<wchar_t>(wparam));
+            else
+                onSearchKey(window, static_cast<wchar_t>(wparam));
             return 0;
         case WM_KEYDOWN:
             if (win.scrolling) {
@@ -666,6 +675,12 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
                 if (wparam == VK_ESCAPE) return 0;
             }
             if (state.model.searching && onPaletteKey(window, wparam)) return 0;
+            if (state.model.field != ui::Field::None && !state.model.searching) {
+                if (onFieldKey(window, wparam)) return 0;
+                if (GetKeyState(VK_CONTROL) < 0 && (wparam == 'A' || wparam == 'V' || wparam == 'C'))
+                    return 0;  // These arrive as characters for the box.
+                if (wparam == VK_SPACE) return 0;
+            }
             if (wparam == 'C' && GetKeyState(VK_CONTROL) < 0 && copySelection(window)) return 0;
             if (wparam == 'V' && GetKeyState(VK_CONTROL) < 0 && pasteFiles(window)) return 0;
             if (wparam == 'A' && GetKeyState(VK_CONTROL) < 0 && !state.model.searching &&

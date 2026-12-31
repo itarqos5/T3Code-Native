@@ -27,7 +27,7 @@ constexpr UINT_PTR kScreenTimer = 6;  // Mirrors the viewed session's terminal.
 constexpr UINT_PTR kConnectTimer = 7;  // Watches T3 Connect while it is on.
 
 enum class Kind { Accounts, Sources, Library, Imported, Messages, Models, Diagnostics, Event, Ended,
-                  Heard, Silent, Changes, Live, LiveMessages, Typed, Terminal, Earlier, Connect, Asked };
+                  Heard, Silent, Changes, Git, GitDone, Live, LiveMessages, Typed, Terminal, Earlier, Connect, Asked };
 
 struct Reply {
     Kind kind;
@@ -87,6 +87,26 @@ void applyTheme(HWND window);
 void keepGhost();  // Before changing screens, so the old one can fade out.
 void startTransition(ui::Screen before, bool darkBefore, SkColor accentBefore);
 void updateSnow(HWND window);
+
+std::wstring widen(const std::string& s);
+std::string narrow(const wchar_t* s);
+// Calls the backend off the UI thread; the answer comes back as a Reply.
+void fetch(HWND window, Kind kind, const wchar_t* method, const wchar_t* path,
+           std::string body = {}, std::string tag = {});
+
+// git.cpp
+void toggleDiff(HWND window);
+void refreshGit(HWND window);  // Reads the shown project's status again.
+bool gitAction(HWND window, ui::Action action, int arg);
+void pickBranch(HWND window, int index);
+void onGitReply(const Reply& reply);
+void submitBranch(HWND window);
+
+// fields.cpp
+void onFieldChar(HWND window, wchar_t c);
+bool onFieldKey(HWND window, WPARAM key);  // Enter and Esc.
+// Applies one typed character, including Ctrl+A, Ctrl+V and Ctrl+Backspace.
+void typeInto(HWND window, std::string& text, bool& all, wchar_t c, size_t limit);
 
 // app.cpp
 void loadSettings();
