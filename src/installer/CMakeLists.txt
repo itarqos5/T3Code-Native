@@ -11,11 +11,11 @@ set(APP_DIR "${PROJECT_SOURCE_DIR}/src/desktop")
 # The built programs travel inside setup, which is rebuilt whenever they change.
 configure_file(payload.rc.in "${CMAKE_CURRENT_BINARY_DIR}/payload.rc" @ONLY)
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/payload.rc" PROPERTIES OBJECT_DEPENDS
-  "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/T3Native.exe;${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/backend.exe")
+  "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/T3Native.exe")
 
 add_executable(installer WIN32 main.cpp install.cpp "${APP_DIR}/draw.cpp" "${APP_DIR}/app.rc"
   "${CMAKE_CURRENT_BINARY_DIR}/payload.rc")
-add_dependencies(installer desktop backend)
+add_dependencies(installer desktop)
 set_target_properties(installer PROPERTIES OUTPUT_NAME "T3Setup-${PROJECT_VERSION}")
 t3n_version(installer "T3 Code Native Setup")
 target_compile_definitions(installer PRIVATE "T3N_VERSION=\"${PROJECT_VERSION}\"")

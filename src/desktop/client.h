@@ -6,7 +6,7 @@
 // Talks to the local backend. request() blocks, so call it off the UI thread.
 namespace client {
 
-// Starts backend.exe from the app's own folder if nothing is listening yet.
+// Starts the backend, as a second process of this program, if nothing is listening yet.
 // It is closed again when the app exits.
 void ensureBackend();
 

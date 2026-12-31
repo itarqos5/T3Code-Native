@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "agent.h"
+#include "backend.h"
 #include "library.h"
 #include "live.h"
 #include "voice.h"
@@ -145,7 +146,7 @@ void handle(SOCKET client) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int backend::run(int argc, char** argv) {
     if (argc == 3 && std::string_view(argv[1]).starts_with("--"))  // Typing into a terminal.
         return live::helper(argv[1], std::strtoul(argv[2], nullptr, 10));
     WSADATA wsa;

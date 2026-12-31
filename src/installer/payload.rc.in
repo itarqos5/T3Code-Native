@@ -1,3 +1,2 @@
 // The programs setup installs. Numbers match kPayload in install.cpp.
 10 RCDATA "@CMAKE_RUNTIME_OUTPUT_DIRECTORY@/T3Native.exe"
-11 RCDATA "@CMAKE_RUNTIME_OUTPUT_DIRECTORY@/backend.exe"

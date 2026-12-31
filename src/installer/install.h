@@ -1,7 +1,7 @@
 // Installing, updating and removing T3 Code Native for the current user. No admin rights.
 //
 // What stays the same between versions, so that a newer setup can simply take over:
-//   files      <folder>\T3Native.exe, backend.exe, Uninstall.exe and files.txt (their names)
+//   files      <folder>\T3Native.exe, Uninstall.exe and files.txt (their names)
 //   registry   HKCU\Software\T3 Code Native                         folder, version, choices
 //              HKCU\...\CurrentVersion\Uninstall\T3CodeNative       Windows' list of apps
 //              HKCU\...\CurrentVersion\Run  "T3 Code Native"        open at sign-in

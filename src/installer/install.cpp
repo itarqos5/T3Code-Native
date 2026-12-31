@@ -25,7 +25,7 @@ struct Payload {
     int resource;
     const wchar_t* name;
 };
-constexpr Payload kPayload[] = {{10, L"T3Native.exe"}, {11, L"backend.exe"}};
+constexpr Payload kPayload[] = {{10, L"T3Native.exe"}};
 
 std::wstring testFolder() {
     wchar_t value[MAX_PATH];
@@ -112,8 +112,9 @@ std::vector<DWORD> running(const std::wstring& folder) {
         if (_wcsicmp(entry.szExeFile, kApp) != 0 && _wcsicmp(entry.szExeFile, L"backend.exe") != 0)
             continue;
         const std::wstring image = imageOf(entry.th32ProcessID);
-        for (const Payload& file : kPayload)
-            if (samePath(image, folder + L"\\" + file.name)) found.push_back(entry.th32ProcessID);
+        // Earlier versions had the backend in a file of its own.
+        if (samePath(image, folder + L"\\" + kApp) || samePath(image, folder + L"\\backend.exe"))
+            found.push_back(entry.th32ProcessID);
     }
     CloseHandle(snapshot);
     return found;

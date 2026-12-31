@@ -121,7 +121,7 @@ bool runHelper(const wchar_t* mode, unsigned long pid, const std::string& input,
         SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0);
     }
     std::wstring command =
-        L"\"" + std::wstring(self) + L"\" " + mode + L" " + std::to_wstring(pid);
+        L"\"" + std::wstring(self) + L"\" --backend " + mode + L" " + std::to_wstring(pid);
     STARTUPINFOW startup{sizeof(startup)};
     startup.dwFlags = STARTF_USESTDHANDLES;
     startup.hStdInput = read;

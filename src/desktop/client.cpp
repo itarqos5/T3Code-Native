@@ -27,13 +27,13 @@ void ensureBackend() {
     wchar_t path[MAX_PATH];
     const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
     if (length == 0 || length == MAX_PATH) return;
-    std::wstring exe(path, length);
-    exe = exe.substr(0, exe.rfind(L'\\') + 1) + L"backend.exe";
+    const std::wstring exe(path, length);
+    std::wstring command = L"\"" + exe + L"\" --backend";
 
     // If a backend already runs, this one fails to bind the port and exits.
     STARTUPINFOW startup{sizeof(startup)};
     PROCESS_INFORMATION info{};
-    if (!CreateProcessW(exe.c_str(), nullptr, nullptr, nullptr, FALSE,
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE,
                         CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &startup, &info))
         return;
 

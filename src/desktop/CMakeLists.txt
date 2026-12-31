@@ -11,14 +11,13 @@ if(NOT EXISTS "${SKIA_LIB_DIR}/skia.lib")
 endif()
 
 add_executable(desktop WIN32 main.cpp app.cpp ui.cpp main_view.cpp chat.cpp settings_view.cpp draw.cpp title_bar.cpp client.cpp snow.cpp editor.cpp attach.cpp app.rc)
-add_dependencies(desktop backend)
 t3n_version(desktop "T3 Code Native")
 set_target_properties(desktop PROPERTIES OUTPUT_NAME T3Native)
 target_compile_definitions(desktop PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_compile_options(desktop PRIVATE /W4 /permissive- /utf-8 /external:W0)
 target_include_directories(desktop PRIVATE "${PROJECT_SOURCE_DIR}/src/common")
 target_include_directories(desktop SYSTEM PRIVATE "${SKIA_DIR}")
-target_link_libraries(desktop PRIVATE "${SKIA_LIB_DIR}/skia.lib" dwmapi dwrite winhttp user32 gdi32 ole32 shell32 advapi32 comctl32 psapi)
+target_link_libraries(desktop PRIVATE backend "${SKIA_LIB_DIR}/skia.lib" dwmapi dwrite winhttp user32 gdi32 ole32 shell32 advapi32 comctl32 psapi)
 
 # FreeType inside skia.lib asks for zlib by its usual names, but Skia's zlib prefixes them with Cr_z_.
 foreach(name inflate inflateInit2_ inflateEnd inflateReset)

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <vector>
 
+#include "../backend/backend.h"
 #include "app.h"
 #include "chat.h"
 #include "draw.h"
@@ -779,6 +780,16 @@ void updateSnow(HWND window) {
 }  // namespace app
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+    if (__argc > 1 && std::wstring_view(__wargv[1]) == L"--backend") {
+        std::vector<std::string> words{"T3Native"};  // All plain ASCII.
+        for (int i = 2; i < __argc; ++i) {
+            std::string& word = words.emplace_back();
+            for (const wchar_t* c = __wargv[i]; *c; ++c) word += static_cast<char>(*c);
+        }
+        std::vector<char*> argv;
+        for (std::string& word : words) argv.push_back(word.data());
+        return backend::run(static_cast<int>(argv.size()), argv.data());
+    }
     using namespace app;
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // For the folder picker.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

@@ -38,7 +38,7 @@ cd T3Code-Native
 
 The build also makes `T3Setup-<version>.exe`, a single file with the app inside, ready to send to someone.
 
-The first build downloads a prebuilt Skia into `third_party/skia` and checks its hash. The programs end up in `build\release\bin`: `T3Native.exe` is the app, and it needs `backend.exe` beside it.
+The first build downloads a prebuilt Skia into `third_party/skia` and checks its hash. The programs end up in `build\release\bin`: `T3Native.exe` is the whole app: it runs its backend as a second process of itself.
 
 | Option | Effect |
 | --- | --- |
