@@ -20,24 +20,6 @@ constexpr size_t kFileDiff = 120000;    // Bytes of one file's diff that are sen
 constexpr size_t kAllDiffs = 900000;    // ... and of all of them together.
 constexpr DWORD kNetworkTimeout = 120000;
 
-// Quotes one argument the way Windows programs take them apart again.
-std::wstring quote(const std::string& argument) {
-    const std::wstring in = process::widen(argument);
-    std::wstring out = L"\"";
-    size_t slashes = 0;
-    for (const wchar_t c : in) {
-        if (c == L'\\') {
-            ++slashes;
-            continue;
-        }
-        out.append(c == L'"' ? slashes * 2 + 1 : slashes, L'\\');
-        slashes = 0;
-        out += c;
-    }
-    out.append(slashes * 2, L'\\');
-    return out + L"\"";
-}
-
 struct Repo {
     std::wstring program, lead;  // git, and what goes before every command.
 
@@ -63,7 +45,7 @@ std::optional<Repo> open(const std::string& path) {
     std::string folder = path;
     while (folder.ends_with('\\')) folder.pop_back();
     // A repository's own settings must not get to run programs just because we look at it.
-    return Repo{program, L"-c core.fsmonitor=false -c core.quotePath=false -C " + quote(folder) + L" "};
+    return Repo{program, L"-c core.fsmonitor=false -c core.quotePath=false -C " + process::quote(folder) + L" "};
 }
 
 std::vector<std::string> split(const std::string& text, char at) {
@@ -214,8 +196,8 @@ Value apply(const Value& input) {
         if (!result) return answer(false, "Git did not answer in time.");
         return answer(result->exitCode == 0, result->output);
     };
-    if (op == "stage") return go(L"add -A -- " + quote(file));
-    if (op == "unstage") return go(L"reset -q -- " + quote(file));
+    if (op == "stage") return go(L"add -A -- " + process::quote(file));
+    if (op == "unstage") return go(L"reset -q -- " + process::quote(file));
     if (op == "stageAll") return go(L"add -A");
     if (op == "commit") {
         const std::string message = input["message"].str();
@@ -226,7 +208,7 @@ Value apply(const Value& input) {
             const Value added = go(L"add -A");
             if (!added["ok"].truth()) return added;
         }
-        return go(L"commit -m " + quote(message), kNetworkTimeout);  // Hooks may take a while.
+        return go(L"commit -m " + process::quote(message), kNetworkTimeout);  // Hooks may take a while.
     }
     if (op == "pull") return go(L"pull --ff-only", kNetworkTimeout);
     if (op == "push") {
@@ -236,8 +218,8 @@ Value apply(const Value& input) {
     }
     const std::string name = input["name"].str();
     if (!safeName(name)) return answer(false, "That is not a branch name.");
-    if (op == "checkout") return go(L"checkout " + quote(name) + L" --");
-    if (op == "branch") return go(L"checkout -b " + quote(name));
+    if (op == "checkout") return go(L"checkout " + process::quote(name) + L" --");
+    if (op == "branch") return go(L"checkout -b " + process::quote(name));
     return answer(false, "Unknown action.");
 }
 

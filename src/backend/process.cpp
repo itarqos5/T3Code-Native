@@ -45,6 +45,8 @@ std::wstring chosenCommand(const std::wstring& name) {
     const json::Value settings = json::parse(content.str());
     if (name == L"claude") return widen(settings["claudeCommand"].str());
     if (name == L"codex") return widen(settings["codexCommand"].str());
+    if (name == L"opencode") return widen(settings["opencodeCommand"].str());
+    if (name == L"agy") return widen(settings["antigravityCommand"].str());
     return {};
 }
 
@@ -58,6 +60,7 @@ std::wstring find(const std::wstring& name) {
     std::wstring folders = environment(L"PATH");
     folders += L';' + environment(L"USERPROFILE") + L"\\.local\\bin";
     folders += L';' + environment(L"APPDATA") + L"\\npm";
+    folders += L';' + environment(L"LOCALAPPDATA") + L"\\agy\\bin";  // Antigravity.
 
     size_t start = 0;
     while (start <= folders.size()) {
@@ -74,6 +77,23 @@ std::wstring find(const std::wstring& name) {
         }
     }
     return {};
+}
+
+std::wstring quote(const std::string& argument) {
+    const std::wstring in = widen(argument);
+    std::wstring out = L"\"";
+    size_t slashes = 0;
+    for (const wchar_t c : in) {
+        if (c == L'\\') {
+            ++slashes;
+            continue;
+        }
+        out.append(c == L'"' ? slashes * 2 + 1 : slashes, L'\\');
+        slashes = 0;
+        out += c;
+    }
+    out.append(slashes * 2, L'\\');
+    return out + L"\"";
 }
 
 std::optional<Child> start(const std::wstring& program, const std::wstring& arguments,

@@ -36,6 +36,9 @@ struct Result {
     std::string output;
 };
 // Runs to completion, with a time limit.
+// One argument, quoted the way Windows programs take them apart again. Not for .cmd scripts.
+std::wstring quote(const std::string& argument);
+
 std::optional<Result> run(const std::wstring& program, const std::wstring& arguments,
                           DWORD timeoutMs = 15000, const std::wstring& folder = {});
 
