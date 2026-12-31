@@ -36,7 +36,7 @@ cd T3Code-Native
 .\build.ps1 -Run
 ```
 
-The build also makes `T3Setup.exe`, a preview of the installer. It only shows the screens: nothing is installed yet.
+The build also makes `T3Setup-<version>.exe`, a single file with the app inside, ready to send to someone.
 
 The first build downloads a prebuilt Skia into `third_party/skia` and checks its hash. The programs end up in `build\release\bin`: `T3Native.exe` is the app, and it needs `backend.exe` beside it.
 
@@ -45,6 +45,19 @@ The first build downloads a prebuilt Skia into `third_party/skia` and checks its
 | `-Run` | Start the app after building |
 | `-Config Debug` | Debug build |
 | `-Out dev` | Build into `build\dev`, so the open app is left alone |
+
+## Installing and releasing
+
+`T3Setup-<version>.exe` installs for the current user, without admin rights, into `%LOCALAPPDATA%\Programs\T3 Code Native`, and adds it to Windows' list of apps. Running a newer setup updates it in place: the app is closed, files are swapped with a rollback if anything fails, and settings and chats are kept. The setup is not code-signed, so Windows SmartScreen may warn about it.
+
+To release a new version, change the number in `VERSION` (for example to `1.1.0`) and run `.\build.ps1`.
+
+| Command | Effect |
+| --- | --- |
+| `T3Setup-1.1.0.exe --silent` | Install or update with no window, keeping earlier choices |
+| `Uninstall.exe --uninstall --silent` | Remove with no window |
+
+Setting `T3N_SETUP_TEST` to a folder keeps a test install's files, shortcuts and registry entries away from the real ones.
 
 ## Shortcuts
 
@@ -63,7 +76,7 @@ The first build downloads a prebuilt Skia into `third_party/skia` and checks its
 src/desktop   the window and everything drawn in it (Skia on the CPU, Win32)
 src/backend   a small HTTP server that runs the agents and reads their history
 src/common    the JSON reader and writer both use
-src/installer the installer (screens only, so far)
+src/installer setup: the screens, and install.cpp which installs, updates and removes
 ref           screenshots of T3 Code used as a design reference
 ```
 
