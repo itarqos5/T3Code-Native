@@ -81,7 +81,7 @@ void sidebarList(View& view, const SkRect& clip) {
         if ((filter && thread.project != *filter) || archivedThread(model, thread)) continue;
         any = true;
         if (y + 78 > clip.top() && y < clip.bottom()) {  // Rows out of view cost nothing.
-            const bool selected = static_cast<int>(i) == model.thread;
+            const bool selected = !model.connect && static_cast<int>(i) == model.thread;
             rowBackground(view, SkRect::MakeXYWH(8, y, width - 17, 78), clip, Action::SelectThread,
                           static_cast<int>(i), selected);
             const std::string project = folderName(thread.project);
@@ -164,16 +164,23 @@ void sidebar(View& view, float height) {
     view.iconButton(sidebarWidth - 66, 62, kFolderPlus, Action::AddFolder);
     view.iconButton(sidebarWidth - 38, 62, kCompose, Action::NewThread);
 
-    float top = 100;
+    const SkRect connect = SkRect::MakeXYWH(8, 94, sidebarWidth - 17, 30);
+    const bool hot = view.hit(connect, Action::OpenConnect);
+    if (model.connect) box(canvas, connect, 8, colors().raised, colors().border);
+    else if (hot) round(canvas, connect, 8, view.hover(colors().raised));
+    icon(canvas, kMonitor, 17, 101, 15, model.connect ? colors().text : colors().muted);
+    text(canvas, "T3 Connect", 40, 114, font(14, true), model.connect ? colors().text : colors().muted);
+
+    float top = 132;
     if (model.project >= 0 && model.project < static_cast<int>(model.projects.size())) {
         const Project& project = model.projects[model.project];
-        const SkRect chip = SkRect::MakeXYWH(8, 98, sidebarWidth - 17, 28);
+        const SkRect chip = SkRect::MakeXYWH(8, 130, sidebarWidth - 17, 28);
         if (view.hit(chip, Action::AllProjects)) round(canvas, chip, 8, view.hover(colors().raised));
-        badge(canvas, project.name, 18, 103);
-        text(canvas, fit(project.name, font(13, true), sidebarWidth - 90), 40, 117, font(13, true),
+        badge(canvas, project.name, 18, 135);
+        text(canvas, fit(project.name, font(13, true), sidebarWidth - 90), 40, 149, font(13, true),
              colors().text);
-        icon(canvas, kCross, sidebarWidth - 32, 106, 12, colors().muted);
-        top = 132;
+        icon(canvas, kCross, sidebarWidth - 32, 138, 12, colors().muted);
+        top = 164;
     }
 
     const SkRect list = SkRect::MakeLTRB(0, top, sidebarWidth - 1, height - 84);
@@ -204,6 +211,10 @@ void header(View& view, float left, float width) {
     if (!model.sidebarOpen) {
         view.iconButton(left + 10, 12, kSidebarToggle, Action::ToggleSidebar);
         x = left + 52;
+    }
+    if (model.connect) {
+        text(canvas, "T3 Connect", x, 31, font(14, true), colors().text);
+        return;
     }
     // The window's buttons sit at the right end of this row.
     const float end = width - 3 * kCaptionButtonWidth;
@@ -532,6 +543,7 @@ void drawMain(View& view, float width, float height) {
             canvas.drawRect(SkRect::MakeLTRB(left - 2, 0, left, height), fill(colors().accent));
     }
     header(view, left, width);
+    if (model.connect) return;  // Nothing on that page yet.
 
     // The panel is shown only when the chat stays wide enough next to it.
     const bool hasProject = shownProject(model) >= 0;

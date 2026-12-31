@@ -113,6 +113,7 @@ void themeSwatch(int theme, bool dark, SkColor& base, SkColor& above, SkColor& b
 
 struct Model {
     Screen screen = Screen::Accounts;
+    bool connect = false;  // The T3 Connect page is shown in place of the chat.
     Account accounts[kProviderCount];
     std::string error;  // Shown where the failed action was.
 
@@ -211,7 +212,7 @@ enum class Action {
     OpenMenu, PickMenu, CloseMenu, Palette, PaletteProjects, ClosePalette, ShowArchived, Send, Stop, NewThread, Archive, Restore,
     ChooseCommand, ResetCommand, Refresh, Attach, Voice,
     ImportAgain, RemoveProject, RunSetup, OpenFolder, OpenTerminal, CopyPath, OpenDataFolder,
-    ToggleWork, CopyMessage, CopyCode, ChatBottom, RemoveAttachment, OpenImage, Answer, Interrupt, QueueNow, QueueRemove,
+    OpenConnect, ToggleWork, CopyMessage, CopyCode, ChatBottom, RemoveAttachment, OpenImage, Answer, Interrupt, QueueNow, QueueRemove,
     AddHere, BrowseInto, BrowseUp, PickFolder,
 };
 

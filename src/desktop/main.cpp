@@ -170,7 +170,7 @@ bool render(HWND window, HDC screen, bool printing) {
                             state.run.key;
     model.running = state.run.active;
     // The message box only shows when the screen is at rest; until then its text is drawn.
-    model.editorShown = !printing && model.screen == ui::Screen::Main && !model.searching &&
+    model.editorShown = !printing && model.screen == ui::Screen::Main && !model.connect && !model.searching &&
                         model.menu == ui::Menu::None && win.ghostLeft == 0 && model.motion.enter >= 1;
 
     auto surface = SkSurfaces::WrapPixels(SkImageInfo::MakeN32Premul(win.width, win.height),

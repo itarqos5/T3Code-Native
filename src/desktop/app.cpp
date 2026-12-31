@@ -489,6 +489,7 @@ void setMessages(const json::Value& answer) {
 
 void openThread(HWND window, int index) {
     ui::Model& model = state.model;
+    model.connect = false;
     model.thread = index;
     model.newThread = index < 0;  // With nothing open, the screen offers a new thread.
     model.messages.clear();
@@ -912,6 +913,7 @@ void act(HWND window, Action action, int arg) {
             saveSettings();
             break;
         case Action::SelectThread: openThread(window, arg); break;
+        case Action::OpenConnect: model.connect = true; break;
         case Action::NewThread: startNewThread(window); break;
         case Action::Search: break;
         case Action::ClearSearch: break;
@@ -1563,7 +1565,7 @@ void onEscape(HWND window) {
     if (!state.dictation.id.empty()) run(window, Action::Voice, 0);
     else if (state.model.menu != ui::Menu::None) run(window, Action::CloseMenu, 0);
     else if (state.model.screen == Screen::Settings) run(window, Action::CloseSettings, 0);
-    else if (viewingRun()) run(window, Action::Stop, 0);
+    else if (viewingRun() && !state.model.connect) run(window, Action::Stop, 0);
     else SetFocus(window);
 }
 
@@ -1665,7 +1667,7 @@ bool copySelection(HWND window) {
 
 bool pasteFiles(HWND window) {
     ui::Model& model = state.model;
-    if (model.screen != Screen::Main || !attach::clipboardHasFiles()) return false;
+    if (model.screen != Screen::Main || model.connect || !attach::clipboardHasFiles()) return false;
     for (std::string& path : attach::fromClipboard(window, dataFolder()))
         if (model.attachments.size() < 20) model.attachments.push_back(std::move(path));
     redraw(window);
@@ -1680,7 +1682,7 @@ void dropFiles(HWND window, HDROP drop) {
         if (DragQueryFileW(drop, i, path, MAX_PATH)) files.emplace_back(path);
     }
     DragFinish(drop);
-    if (state.model.screen != Screen::Main) return;
+    if (state.model.screen != Screen::Main || state.model.connect) return;
     addFiles(files);
     redraw(window);
 }
