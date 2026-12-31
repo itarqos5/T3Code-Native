@@ -30,7 +30,7 @@ export default function Home() {
         <AppWindow />
       </section>
 
-      <p className="shout">
+      <p className="shout" aria-label="No Electron. No browser.">
         <span>No Electron.</span>
         <span>No browser.</span>
       </p>
