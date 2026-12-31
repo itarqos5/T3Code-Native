@@ -237,6 +237,14 @@ Found codex() {
 
 // ---- OpenCode and Kilo Code, which share a database layout ----
 
+// Where OpenCode keeps its sessions; it follows XDG_DATA_HOME when that is set.
+fs::path openCodeFolder() {
+    wchar_t value[MAX_PATH];
+    const DWORD length = GetEnvironmentVariableW(L"XDG_DATA_HOME", value, MAX_PATH);
+    return length > 0 && length < MAX_PATH ? fs::path(value) / "opencode"
+                                           : home() / ".local" / "share" / "opencode";
+}
+
 Found openCode(const char* source, const fs::path& folder) {
     Found found;
     std::set<std::string> seen;
@@ -314,7 +322,7 @@ Found scan(const std::string& id) {
     if (id == "claude") found = claude(false);
     else if (id == "claude-app") found = claude(true);
     else if (id == "codex") found = codex();
-    else if (id == "opencode") found = openCode("opencode", home() / ".local" / "share" / "opencode");
+    else if (id == "opencode") found = openCode("opencode", openCodeFolder());
     else if (id == "kilo") found = openCode("kilo", home() / ".local" / "share" / "kilo");
     else if (id == "t3code") found = t3code();
 
@@ -521,6 +529,29 @@ void readMessages(std::vector<Value>& out, uintmax_t& from, const std::string& s
                 step(out, what.empty() ? name : name + "  " + what, time);
             }
         });
+    } else if (source == "antigravity") {
+        from = eachRecord(path, from, "\"type\"", "\"SYSTEM_MESSAGE\"", [&](const Value& line) {
+            trim(out);
+            const std::string& type = line["type"].str();
+            const long long time = isoMs(line["created_at"].str());
+            std::string said = line["content"].str();
+            if (type == "USER_INPUT") {  // What was typed, without what Antigravity adds around it.
+                const size_t start = said.find("<USER_REQUEST>");
+                const size_t stop = said.find("</USER_REQUEST>");
+                if (start != std::string::npos && stop != std::string::npos && stop > start + 15)
+                    said = said.substr(start + 15, stop - start - 16);
+                push(out, "user", said, time);
+            } else if (type == "PLANNER_RESPONSE") {
+                push(out, "assistant", said, time);
+                for (const Value& call : line["tool_calls"].items) {
+                    std::string what = call["args"]["CommandLine"].str();
+                    if (what.empty()) what = call["args"]["Path"].str();
+                    if (what.empty()) what = call["args"]["Target"].str();
+                    const std::string& name = call["name"].str();
+                    step(out, what.empty() ? name : name + "  " + what, time);
+                }
+            }
+        });
     } else if (source == "codex") {
         from = eachRecord(path, from, "\"response_item\"", "_call_output\"", [&](const Value& line) {
             trim(out);
@@ -719,6 +750,20 @@ std::string locate(const std::string& source, const std::string& id) {
         for (; !error && entry != end; entry.increment(error))
             if (utf8(entry->path().filename()).find(id) != std::string::npos)
                 return utf8(entry->path());
+    } else if (source == "antigravity") {
+        const fs::path file = home() / ".gemini" / "antigravity-cli" / "brain" / fromUtf8(id) /
+                              ".system_generated" / "logs" / "transcript.jsonl";
+        if (onDisk(file)) return utf8(file);
+    } else if (source == "opencode") {
+        for (const auto& entry : fs::directory_iterator(openCodeFolder(), error)) {
+            if (entry.path().extension() != ".db") continue;
+            const Database db(entry.path());
+            bool found = false;
+            for (const char* sql : {"SELECT id FROM session WHERE id = ?1",
+                                    "SELECT id FROM session_v2 WHERE id = ?1"})
+                db.query(sql, [&](auto) { found = true; }, &id);
+            if (found) return utf8(entry.path());
+        }
     }
     return {};
 }
@@ -808,7 +853,9 @@ void remember(const std::string& source, const std::string& id, const std::strin
             break;
         }
         row.set("updated", now).set("own", true);
-        if (source != "claude" && source != "claude-app" && source != "codex") {
+        // A thread from a tool that can't continue it records the session that carries it on.
+        if (source != "claude-app" && source != provider &&
+            !(source == "claude" && provider == "claude")) {
             Value carried = Value::object();
             carried.set("provider", provider).set("id", session);
             row.set("session", std::move(carried));
@@ -857,7 +904,8 @@ json::Value messages(const std::string& source, const std::string& id, bool tail
     static std::mutex reading;
     static std::vector<Cached> cache;
     Value list = Value::array();
-    const bool grows = kind == "claude" || kind == "claude-app" || kind == "codex";
+    const bool grows =
+        kind == "claude" || kind == "claude-app" || kind == "codex" || kind == "antigravity";
     std::error_code error;
     const uintmax_t size = file.empty() ? 0 : fs::file_size(fromUtf8(file), error);
     if (tail && grows && !error && size > 8 << 20) {  // Its end alone, without waiting for the rest.
