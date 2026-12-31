@@ -36,6 +36,7 @@ struct Window {
 
     // Middle-click scrolling, as in a browser: the further the mouse from the mark, the faster.
     bool selecting = false;  // Dragging over the chat's text.
+    bool inTerminal = false; // ... or over the terminal's.
     bool scrolling = false;
     bool scrolled = false;   // The mouse left the mark, so letting go ends it.
     bool swallowUp = false;  // The click that ended it does nothing else.
@@ -175,6 +176,7 @@ bool render(HWND window, HDC screen, bool printing) {
                         model.link.requests.empty() &&
                         model.menu == ui::Menu::None && win.ghostLeft == 0 && model.motion.enter >= 1;
 
+    showTerminal(window);
     auto surface = SkSurfaces::WrapPixels(SkImageInfo::MakeN32Premul(win.width, win.height),
                                           win.pixels, win.width * 4);
     const float scale = scaleOf(window);
@@ -197,6 +199,7 @@ bool render(HWND window, HDC screen, bool printing) {
                                state.focused);
     }
     state.keepPlace = false;
+    if (!printing && fitTerminal()) InvalidateRect(window, nullptr, FALSE);
     if (win.scrolling) {  // The mark the mouse is measured from.
         const float x = win.markX, y = win.markY;
         canvas.drawCircle(x, y, 15, ui::fill(ui::colors().raised));
@@ -465,6 +468,8 @@ void scroll(HWND window, WPARAM wparam, LPARAM lparam) {
                                       static_cast<int>(ui::paletteItems(model).size()) - 1);
     } else if (frame.pane.contains(x, y))
         model.paneScroll = std::clamp(model.paneScroll - delta, 0.0f, frame.paneMax);
+    else if (frame.terminal.contains(x, y))
+        terminalWheel(static_cast<int>(delta / 30));
     else if (frame.sidebar.contains(x, y))
         model.sidebarScroll = std::clamp(model.sidebarScroll - delta, 0.0f, frame.sidebarMax);
     else if (model.screen == ui::Screen::Main && !model.pageShown())  // The chat counts from its end.
@@ -538,6 +543,21 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
                 redraw(window);
                 return 0;
             }
+            if (win.inTerminal) {
+                terminalDrag(window, GET_X_LPARAM(lparam) / scaleOf(window),
+                             GET_Y_LPARAM(lparam) / scaleOf(window), false);
+                return 0;
+            }
+            if (state.model.resizingTerminal) {
+                RECT client;
+                GetClientRect(window, &client);
+                const float scale = scaleOf(window);
+                state.model.terminalHeight =
+                    std::clamp(static_cast<int>((client.bottom - GET_Y_LPARAM(lparam)) / scale), 120, 900);
+                SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
+                redraw(window);
+                return 0;
+            }
             if (state.model.dragging) {
                 dragTo(window, GET_Y_LPARAM(lparam) / scaleOf(window));
                 return 0;
@@ -564,6 +584,15 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
                 POINT mouse{};
                 GetCursorPos(&mouse);
                 ScreenToClient(window, &mouse);
+                const float scale = scaleOf(window);
+                if (state.frame.terminalEdge.contains(mouse.x / scale, mouse.y / scale)) {
+                    SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
+                    return TRUE;
+                }
+                if (state.hovered < 0 && state.frame.terminal.contains(mouse.x / scale, mouse.y / scale)) {
+                    SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
+                    return TRUE;
+                }
                 if (onSidebarEdge(window, mouse.x, mouse.y)) {
                     SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
                     return TRUE;
@@ -582,6 +611,21 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             }
             const float scale = scaleOf(window);
             const float x = GET_X_LPARAM(lparam) / scale, y = GET_Y_LPARAM(lparam) / scale;
+            if (state.frame.terminalEdge.contains(x, y)) {
+                state.model.resizingTerminal = true;
+                SetCapture(window);
+                redraw(window);
+                return 0;
+            }
+            if (state.model.menu == ui::Menu::None && !state.model.searching && state.model.terminalOpen &&
+                state.frame.terminal.contains(x, y)) {
+                state.model.field = ui::Field::Terminal;
+                SetFocus(window);
+                SetCapture(window);
+                win.inTerminal = true;
+                terminalDrag(window, x, y, true);
+                return 0;
+            }
             if (state.model.field != ui::Field::None) {  // A click elsewhere leaves the text box.
                 state.model.field = ui::Field::None;
                 redraw(window);
@@ -613,11 +657,21 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             return 0;
         case WM_RBUTTONDOWN:
             stopScrolling(window);
+            if (state.model.terminalOpen &&
+                state.frame.terminal.contains(GET_X_LPARAM(lparam) / scaleOf(window),
+                                              GET_Y_LPARAM(lparam) / scaleOf(window))) {
+                state.model.field = ui::Field::Terminal;
+                SetFocus(window);
+                terminalRightClick(window);
+                return 0;
+            }
             break;
         case WM_CAPTURECHANGED:
             stopScrolling(window);
             win.selecting = false;
             state.model.dragging = false;
+            win.inTerminal = false;
+            state.model.resizingTerminal = false;
             if (state.model.resizing) {
                 state.model.resizing = false;
                 keepSettings();
@@ -629,7 +683,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
                 win.swallowUp = false;
                 return 0;
             }
-            if (state.model.dragging || state.model.resizing) {
+            if (state.model.dragging || state.model.resizing || state.model.resizingTerminal || win.inTerminal) {
                 ReleaseCapture();
                 return 0;
             }
@@ -664,7 +718,9 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             scroll(window, wparam, lparam);
             return 0;
         case WM_CHAR:
-            if (state.model.field != ui::Field::None && !state.model.searching)
+            if (state.model.field == ui::Field::Terminal && !state.model.searching)
+                terminalChar(window, static_cast<wchar_t>(wparam));
+            else if (state.model.field != ui::Field::None && !state.model.searching)
                 onFieldChar(window, static_cast<wchar_t>(wparam));
             else
                 onSearchKey(window, static_cast<wchar_t>(wparam));
@@ -675,6 +731,12 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
                 if (wparam == VK_ESCAPE) return 0;
             }
             if (state.model.searching && onPaletteKey(window, wparam)) return 0;
+            if (state.model.field == ui::Field::Terminal && !state.model.searching) {
+                // The shell gets the keys; only Ctrl+J stays with the app.
+                if (GetKeyState(VK_CONTROL) < 0 && wparam == 'J') onShortcut(window, wparam);
+                else terminalKey(window, wparam);
+                return 0;
+            }
             if (state.model.field != ui::Field::None && !state.model.searching) {
                 if (onFieldKey(window, wparam)) return 0;
                 if (GetKeyState(VK_CONTROL) < 0 && (wparam == 'A' || wparam == 'V' || wparam == 'C'))
@@ -729,6 +791,9 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
                          SWP_NOZORDER | SWP_NOACTIVATE);
             return 0;
         }
+        case kTerminalMessage:  // Gathered for a moment, so floods don't redraw for every piece.
+            SetTimer(window, kTerminalTimer, 15, nullptr);
+            return 0;
         case kReplyMessage: {
             const std::unique_ptr<Reply> reply(reinterpret_cast<Reply*>(lparam));
             onReply(window, *reply);
@@ -741,6 +806,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             if (wparam == kLiveTimer) onLiveTimer(window);
             if (wparam == kScreenTimer) onScreenTimer(window);
             if (wparam == kConnectTimer) onConnectTimer(window);
+            if (wparam == kTerminalTimer) onTerminalTimer(window);
             if (wparam == kSnowTimer && win.memory)
                 snow::step(window, static_cast<uint32_t*>(win.pixels), win.memory, scaleOf(window));
             return 0;

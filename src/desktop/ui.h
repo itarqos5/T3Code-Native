@@ -7,6 +7,10 @@
 #include "include/core/SkCanvas.h"
 #include "include/core/SkRect.h"
 
+namespace term {
+class Screen;
+}
+
 namespace ui {
 
 enum Provider { kClaude, kCodex, kProviderCount };
@@ -81,7 +85,7 @@ enum class Menu {
 };
 
 // The text boxes drawn by the app itself. The message box is a real Windows one instead.
-enum class Field { None = -1, Commit, Branch, HubSearch, kCount };
+enum class Field { None = -1, Commit, Branch, HubSearch, Terminal, kCount };
 
 struct TextBox {
     std::string text;
@@ -109,6 +113,11 @@ struct Git {
     std::string message;  // What git said last.
     bool failed = false;
     int version = 0;  // Bumped when the files change.
+};
+
+// A place in the terminal: a line, counted from the oldest kept, and a column.
+struct TermPoint {
+    int line = 0, column = 0;
 };
 
 // The pull request and issue pages, shown in place of the chat.
@@ -184,6 +193,13 @@ struct Model {
     Git git;
     float paneScroll = 0;  // From the top.
     Field field = Field::None;  // The drawn text box that has the keyboard.
+    bool terminalOpen = false;
+    const term::Screen* terminal = nullptr;  // The shown project's, while the drawer is open.
+    bool terminalEnded = false;
+    int terminalHeight = 280;
+    int terminalScroll = 0;  // Lines up from the newest.
+    bool resizingTerminal = false;
+    TermPoint terminalFrom, terminalTo;  // Selected text.
     TextBox boxes[static_cast<int>(Field::kCount)];
     bool connect = false;  // The T3 Connect page is shown in place of the chat.
     Link link;
@@ -291,6 +307,7 @@ enum class Action {
     ConnectSignOut, ConnectCopy, OpenLink,
     ToggleWork, CopyMessage, CopyCode, ChatBottom, RemoveAttachment, OpenImage, Answer, Interrupt, QueueNow, QueueRemove,
     AddHere, BrowseInto, BrowseUp, PickFolder,
+    ToggleTerminal, TerminalRestart, TerminalClose,
     OpenPulls, OpenIssues, HubState, HubRefresh, HubOpen, HubCheckout,
     FocusField, ToggleDiff, ClosePane, GitRefresh, GitOpenFile, GitStage, GitCommit, GitPull, GitPush,
 };
@@ -310,6 +327,10 @@ struct Frame {
     SkRect content = SkRect::MakeEmpty();  // The part the wheel scrolls otherwise.
     SkRect pane = SkRect::MakeEmpty();     // ... and the pane beside it.
     float paneMax = 0;
+    SkRect terminal = SkRect::MakeEmpty();  // Its grid of characters.
+    SkRect terminalEdge = SkRect::MakeEmpty();
+    int terminalCols = 0, terminalRows = 0, terminalFirstLine = 0, terminalScrollMax = 0;
+    float terminalCellWidth = 7, terminalRowHeight = 17;
     SkRect editor = SkRect::MakeEmpty();   // Where the message is typed.
     SkRect anchor = SkRect::MakeEmpty();   // The dropdown the open menu belongs to.
     float sidebarMax = 0;

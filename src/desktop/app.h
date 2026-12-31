@@ -18,12 +18,14 @@ namespace app {
 
 // Posted by worker threads. lparam owns a Reply.
 constexpr UINT kReplyMessage = WM_APP + 1;
+constexpr UINT kTerminalMessage = WM_APP + 2;  // A shell wrote something.
 constexpr UINT_PTR kLoginTimer = 1;
 constexpr UINT_PTR kRunTimer = 2;
 constexpr UINT_PTR kSnowTimer = 3;
 constexpr UINT_PTR kScrollTimer = 4;  // Middle-click scrolling.
 constexpr UINT_PTR kLiveTimer = 5;    // Looks for running Claude Code sessions.
 constexpr UINT_PTR kScreenTimer = 6;  // Mirrors the viewed session's terminal.
+constexpr UINT_PTR kTerminalTimer = 8;
 constexpr UINT_PTR kConnectTimer = 7;  // Watches T3 Connect while it is on.
 
 enum class Kind { Accounts, Sources, Library, Imported, Messages, Models, Diagnostics, Event, Ended,
@@ -102,6 +104,18 @@ void pickBranch(HWND window, int index);
 void onGitReply(const Reply& reply);
 void submitBranch(HWND window);
 
+// term_panel.cpp
+void toggleTerminal(HWND window);
+void endTerminal();             // Ends the shown project's shell.
+void showTerminal(HWND window);  // Before drawing: points the model at the shown project's.
+bool fitTerminal();              // After drawing: matches the shell to the drawer. True if it changed.
+void onTerminalTimer(HWND window);
+void terminalChar(HWND window, wchar_t c);
+void terminalKey(HWND window, WPARAM key);
+void terminalWheel(int lines);  // Positive is up.
+void terminalDrag(HWND window, float x, float y, bool start);
+void terminalRightClick(HWND window);
+
 // hub.cpp
 void hubAction(HWND window, ui::Action action, int arg);
 void onHubReply(HWND window, const Reply& reply);
@@ -129,6 +143,7 @@ bool pasteFiles(HWND window);     // False when the clipboard holds no files or 
 void dropFiles(HWND window, HDROP drop);
 void onDraftChanged(HWND window);
 void sendMessage(HWND window);
+void copyText(HWND window, const std::string& text);
 void flushQueue(HWND window);  // Sends waiting messages that can go now.
 void typeToSession(HWND window, const std::string& session, const std::string& prompt,
                    const std::string& tag);

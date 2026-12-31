@@ -181,6 +181,20 @@ void attachment(SkCanvas& canvas, const std::string& path, const SkRect& r) {
 
 SkFont font(float size, bool bold) { return make(typeface(bold), size); }
 
+void glyph(SkCanvas& canvas, char32_t ch, float x, float baseline, float size, SkColor color) {
+    static std::map<char32_t, sk_sp<SkTypeface>> found;
+    SkFont f = monoFont(size);
+    if (!f.getTypeface()->unicharToGlyph(static_cast<SkUnichar>(ch))) {
+        if (found.size() > 2000) found.clear();
+        auto [slot, added] = found.try_emplace(ch);
+        if (added)
+            slot->second = fontManager()->matchFamilyStyleCharacter(nullptr, SkFontStyle::Normal(), nullptr, 0,
+                                                                    static_cast<SkUnichar>(ch));
+        if (slot->second) f = make(slot->second, size);
+    }
+    canvas.drawSimpleText(&ch, sizeof(ch), SkTextEncoding::kUTF32, x, baseline, f, fill(color));
+}
+
 SkFont monoFont(float size) {
     static const sk_sp<SkTypeface> face =
         fontManager()->matchFamilyStyle("Consolas", SkFontStyle::Normal());

@@ -40,6 +40,21 @@ std::string narrow(const wchar_t* s) {
     return out;
 }
 
+void copyText(HWND window, const std::string& s) {
+    const std::wstring wide = widen(s);
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (wide.size() + 1) * sizeof(wchar_t));
+    if (!memory) return;
+    void* target = GlobalLock(memory);
+    memcpy(target, wide.c_str(), (wide.size() + 1) * sizeof(wchar_t));
+    GlobalUnlock(memory);
+    if (OpenClipboard(window)) {
+        EmptyClipboard();
+        if (SetClipboardData(CF_UNICODETEXT, memory)) memory = nullptr;
+        CloseClipboard();
+    }
+    if (memory) GlobalFree(memory);
+}
+
 void fetch(HWND window, Kind kind, const wchar_t* method, const wchar_t* path,
            std::string body, std::string tag) {
     std::thread([=] {
@@ -780,21 +795,6 @@ void openLink(HWND window, const std::string& address) {
         ShellExecuteW(window, L"open", widen(address).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
-void copyText(HWND window, const std::string& s) {
-    const std::wstring wide = widen(s);
-    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (wide.size() + 1) * sizeof(wchar_t));
-    if (!memory) return;
-    void* target = GlobalLock(memory);
-    memcpy(target, wide.c_str(), (wide.size() + 1) * sizeof(wchar_t));
-    GlobalUnlock(memory);
-    if (OpenClipboard(window)) {
-        EmptyClipboard();
-        if (SetClipboardData(CF_UNICODETEXT, memory)) memory = nullptr;
-        CloseClipboard();
-    }
-    if (memory) GlobalFree(memory);
-}
-
 void showImport(HWND window, bool fromSettings) {
     ui::Model& model = state.model;
     model.screen = Screen::Import;
@@ -1149,6 +1149,16 @@ void act(HWND window, Action action, int arg) {
             SetFocus(window);
             break;
         case Action::CloseMenu: break;
+        case Action::ToggleTerminal: toggleTerminal(window); break;
+        case Action::TerminalClose:
+            endTerminal();
+            model.terminalOpen = false;
+            break;
+        case Action::TerminalRestart:
+            endTerminal();
+            model.field = ui::Field::Terminal;
+            SetFocus(window);
+            break;
         case Action::OpenPulls:
         case Action::OpenIssues:
         case Action::HubState:
@@ -1756,7 +1766,8 @@ bool onShortcut(HWND window, WPARAM key) {
     const Screen screen = state.model.screen;
     if (screen != Screen::Main && screen != Screen::Settings) return false;
     const bool shift = GetKeyState(VK_SHIFT) < 0;
-    if (key == 'N') run(window, Action::NewThread, 0);
+    if (key == 'J') run(window, Action::ToggleTerminal, 0);
+    else if (key == 'N') run(window, Action::NewThread, 0);
     else if (key == 'K') {
         run(window, Action::Palette, 0);
     } else if (key == 'B') run(window, shift ? Action::TogglePanel : Action::ToggleSidebar, 0);

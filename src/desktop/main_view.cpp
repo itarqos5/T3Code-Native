@@ -210,6 +210,7 @@ void header(View& view, float left, float width) {
     const float end = width - 3 * kCaptionButtonWidth;
     view.iconButton(end - 40, 12, kRightPanel, Action::TogglePanel, model.panelOpen);
     view.iconButton(end - 74, 12, kDiff, Action::ToggleDiff, model.pane == Pane::Diff);
+    view.iconButton(end - 108, 12, kTerminal, Action::ToggleTerminal, model.terminalOpen);
 
     const int index = shownProject(model);
     if (index < 0) {
@@ -220,12 +221,12 @@ void header(View& view, float left, float width) {
     badge(canvas, project.name, x, 18);
     const std::string name = fit(project.name, font(14, true), 220);
     text(canvas, name, x + 26, 31, font(14, true), colors().muted);
-    if (model.thread >= 0) view.iconButton(end - 108, 12, kArchive, Action::Archive);
+    if (model.thread >= 0) view.iconButton(end - 142, 12, kArchive, Action::Archive);
     const float slash = x + 38 + textWidth(name, font(14, true));
     text(canvas, "/", slash, 31, font(14), colors().dim);
     const SkFont title = font(14, true);
     const std::string current = model.thread >= 0 ? model.threads[model.thread].title : "New thread";
-    text(canvas, fit(current, title, end - slash - 144), slash + 18, 31, title, colors().text);
+    text(canvas, fit(current, title, end - slash - 178), slash + 18, 31, title, colors().text);
 }
 
 void panel(View& view, float x, float y) {
@@ -551,6 +552,13 @@ void drawMain(View& view, float width, float height) {
     if (model.connect) {
         drawConnect(view, left, width, height);
         return;
+    }
+    // The terminal takes the bottom of the chat's column.
+    if (model.terminalOpen && shownProject(model) >= 0) {
+        const float tall = std::clamp(static_cast<float>(model.terminalHeight), 120.0f,
+                                      std::max(120.0f, height - 320));
+        drawTerminal(view, SkRect::MakeLTRB(left, height - tall, width, height));
+        height -= tall;
     }
 
     // The panel is shown only when the chat stays wide enough next to it.
