@@ -931,10 +931,16 @@ void act(HWND window, Action action, int arg) {
             fetch(window, Kind::Connect, L"POST", on ? L"/connect/on" : L"/connect/off");
             break;
         }
-        case Action::ConnectSignIn:  // Only ever a web page.
-            if (model.link.signInUrl.starts_with("https://"))
-                ShellExecuteA(window, "open", model.link.signInUrl.c_str(), nullptr, nullptr,
-                              SW_SHOWNORMAL);
+        case Action::ConnectSignIn:
+            // Through our page, which hands over to Tailscale's. What follows # never reaches it.
+            if (model.link.signInUrl.starts_with("https://login.tailscale.com/")) {
+                const std::string page = "https://t3native.vercel.app/connect#" + model.link.signInUrl;
+                ShellExecuteA(window, "open", page.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            }
+            break;
+        case Action::ConnectShare:
+            ShellExecuteW(window, L"open", L"https://login.tailscale.com/admin/machines", nullptr,
+                          nullptr, SW_SHOWNORMAL);
             break;
         case Action::ConnectAsk:
             if (arg >= 0 && arg < static_cast<int>(model.link.devices.size())) {

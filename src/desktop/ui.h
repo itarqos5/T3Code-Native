@@ -229,7 +229,7 @@ enum class Action {
     OpenMenu, PickMenu, CloseMenu, Palette, PaletteProjects, ClosePalette, ShowArchived, Send, Stop, NewThread, Archive, Restore,
     ChooseCommand, ResetCommand, Refresh, Attach, Voice,
     ImportAgain, RemoveProject, RunSetup, OpenFolder, OpenTerminal, CopyPath, OpenDataFolder,
-    OpenConnect, ConnectSwitch, ConnectSignIn, ConnectAsk, ConnectAllow, ConnectDeny, ConnectRemove,
+    OpenConnect, ConnectSwitch, ConnectSignIn, ConnectAsk, ConnectAllow, ConnectDeny, ConnectRemove, ConnectShare,
     ToggleWork, CopyMessage, CopyCode, ChatBottom, RemoveAttachment, OpenImage, Answer, Interrupt, QueueNow, QueueRemove,
     AddHere, BrowseInto, BrowseUp, PickFolder,
 };
