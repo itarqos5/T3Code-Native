@@ -18,6 +18,7 @@ if (-not $env:VSCMD_VER) {
 }
 
 & "$PSScriptRoot\fetch-skia.ps1"
+& "$PSScriptRoot\fetch-webview2.ps1"
 
 $build = Join-Path $PSScriptRoot "build\$($Config.ToLower())"
 if ($Out) { $build = Join-Path $PSScriptRoot "build\$Out" }
