@@ -62,7 +62,7 @@ Setting `T3N_SETUP_TEST` to a folder keeps a test install's files, shortcuts and
 
 ## T3 Connect (in progress)
 
-Turn it on from the **T3 Connect** page and sign in with Tailscale (by way of [t3native.vercel.app](https://t3native.vercel.app), whose source is in `website/`). Your other PCs running T3 Code Native appear there; press **Connect** on one and **Allow** on the other. Allowed PCs are listed with a **Remove** button. Seeing each other's chats is not built yet.
+Turn it on from the **T3 Connect** page and sign in with Tailscale (by way of [t3native.vercel.app](https://t3native.vercel.app), whose source is in `website/`). Your other PCs running T3 Code Native appear there; press **Connect** on one and **Allow** on the other. Allowed PCs are listed with a **Remove** button. **Sign out** takes this PC off your Tailscale account and forgets who was allowed; to use another account, copy the sign-in link and open it in a private window. Seeing each other's chats is not built yet.
 
 `src/t3net` puts the app on your Tailscale network using Tailscale's `tsnet` library, so there is nothing else to install. It is carried inside `T3Native.exe` and only runs while T3 Connect is on. Other PCs are answered on a listener separate from the app's own port. Tailscale's log upload is off.
 
