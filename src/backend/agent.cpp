@@ -1,6 +1,8 @@
 #include "agent.h"
 
 #include <cctype>
+#include <cstring>
+#include <vector>
 #include <filesystem>
 #include <mutex>
 #include <set>
@@ -21,12 +23,24 @@ bool stopRequested(const std::string& run) {
     return stopped.erase(run) > 0;
 }
 
-// Model names, effort levels and session ids go on a command line, so keep them plain.
-bool plain(const std::string& s) {
+enum Tool { kClaude, kCodex, kOpenCode, kAntigravity };
+constexpr const char* kToolIds[] = {"claude", "codex", "opencode", "antigravity"};
+constexpr const wchar_t* kPrograms[] = {L"claude", L"codex", L"opencode", L"agy"};
+constexpr const char* kToolNames[] = {"Claude Code", "Codex", "OpenCode", "Antigravity"};
+
+int toolOf(const std::string& id) {
+    for (int i = 0; i < 4; ++i)
+        if (id == kToolIds[i]) return i;
+    return -1;
+}
+
+// Model names, effort levels and session ids go on a command line, so keep them plain. OpenCode's
+// models are "provider/model", which needs a slash and a colon too.
+bool plain(const std::string& s, const char* extra = "") {
     if (s.size() > 80) return false;
     for (const char c : s)
         if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.' ||
-              c == '[' || c == ']'))
+              c == '[' || c == ']' || (c && strchr(extra, c))))
             return false;
     return true;
 }
@@ -78,42 +92,77 @@ std::string pictures(const Value& request) {
     return line;
 }
 
-std::wstring arguments(bool claude, const Value& request) {
+// The attached files that are the app's own copies, so nothing else is opened to the agent.
+std::vector<std::string> attached(const Value& request) {
+    std::vector<std::string> files;
+    std::error_code error;
+    const auto root = std::filesystem::weakly_canonical(attachmentsFolder(), error).wstring() + L"\\";
+    for (const Value& entry : request["attachments"].items) {
+        const std::string& path = entry.str();
+        const std::filesystem::path file(std::u8string(path.begin(), path.end()));
+        const std::wstring full = std::filesystem::weakly_canonical(file, error).wstring();
+        // % would be read as a variable by a .cmd script.
+        if (full.starts_with(root) && path.find_first_of("\"%") == std::string::npos) files.push_back(path);
+    }
+    return files;
+}
+
+std::wstring arguments(int tool, const Value& request, const std::string& prompt) {
     const std::string& session = request["session"].str();
     const std::string& model = request["model"].str();
     const std::string& effort = request["effort"].str();
-    const int access = static_cast<int>(request["access"].integer());
+    int access = static_cast<int>(request["access"].integer());
+    if (access < 0 || access > 2) access = 0;
     std::string line;
-    if (claude) {
+    if (tool == kClaude) {
         const char* modes[] = {"default", "acceptEdits", "bypassPermissions"};
         line = "-p --output-format stream-json --verbose --include-partial-messages"
                " --permission-mode ";
-        line += modes[access < 0 || access > 2 ? 0 : access];
+        line += modes[access];
         if (!model.empty()) line += " --model " + model;
         if (!effort.empty()) line += " --effort " + effort;
         if (!session.empty()) line += " --resume " + session;
-    } else {
+    } else if (tool == kCodex) {
         const char* sandboxes[] = {"read-only", "workspace-write", "danger-full-access"};
         line = session.empty() ? "exec" : "exec resume";
         line += pictures(request);
         line += " --json --skip-git-repo-check -c sandbox_mode=";
-        line += sandboxes[access < 0 || access > 2 ? 0 : access];
+        line += sandboxes[access];
         if (!model.empty()) line += " -m " + model;
         if (!effort.empty()) line += " --effort " + effort;
         if (!session.empty()) line += " " + session;
         line += " -";  // The message arrives on stdin, never on the command line.
+    } else if (tool == kOpenCode) {
+        line = "run";
+        for (const std::string& file : attached(request)) line += " -f \"" + file + "\"";
+        line += " --format json";
+        if (access == 0) line += " --agent plan";
+        if (access == 2) line += " --auto";
+        if (!model.empty()) line += " -m " + model;
+        if (!effort.empty()) line += " --variant " + effort;
+        if (!session.empty()) line += " -s " + session;  // The message arrives on stdin.
+    } else {
+        line = "--output-format stream-json --print-timeout 60m";
+        line += access == 0 ? " --mode plan" : " --mode accept-edits";
+        if (access == 2) line += " --dangerously-skip-permissions";
+        if (!model.empty()) line += " --model " + model;
+        if (!effort.empty()) line += " --effort " + effort;
+        if (!session.empty()) line += " --conversation " + session;
     }
     std::wstring wide = process::widen(line);
+    // Antigravity takes the message as an argument, quoted; it is a program, not a script.
+    if (tool == kAntigravity) wide += L" --print " + process::quote(prompt);
     std::error_code error;
     const std::filesystem::path folder = attachmentsFolder();
-    if (claude && std::filesystem::is_directory(folder, error))  // Attached now or earlier.
+    if ((tool == kClaude || tool == kAntigravity) &&
+        std::filesystem::is_directory(folder, error))  // Attached now or earlier.
         wide += L" --add-dir \"" + folder.wstring() + L"\"";
     return wide;
 }
 
 // Turns each tool's own output into the app's events.
 struct Translator {
-    bool claude;
+    int which;
     const std::function<bool(const Value&)>& emit;
     std::string session;
     bool said = false;    // Some reply text was shown.
@@ -129,7 +178,7 @@ struct Translator {
 
     void tool(const std::string& name, const Value& input) {
         std::string what;
-        for (const char* key : {"file_path", "description", "command", "pattern", "path", "url"})
+        for (const char* key : {"file_path", "filePath", "description", "command", "pattern", "path", "url"})
             if (what.empty()) what = input[key].str();
         out(event("tool", shorten(what.empty() ? name : name + "  " + what)));
     }
@@ -173,6 +222,73 @@ struct Translator {
             error(line["error"]["message"].str());
         }
     }
+
+    void openCodeLine(const Value& line) {
+        const std::string& type = line["type"].str();
+        const Value& part = line["part"];
+        if (!line["sessionID"].str().empty()) session = line["sessionID"].str();
+        if (type == "text") {
+            if (said) out(event("break"));
+            said = true;
+            out(event("text", part["text"].str()));
+        } else if (type == "tool_use") {
+            tool(part["tool"].str(), part["state"]["input"]);
+        } else if (type == "error") {
+            const std::string& why = line["error"]["data"]["message"].str();
+            error(why.empty() ? "OpenCode reported an error." : why);
+        }
+    }
+
+    // The first value of this name anywhere inside: Antigravity nests its step details.
+    static const Value* find(const Value& in, const char* key) {
+        for (const auto& [name, value] : in.members) {
+            if (name == key) return &value;
+            if (const Value* deeper = find(value, key)) return deeper;
+        }
+        return nullptr;
+    }
+
+    std::string lastStep;
+
+    void antigravityLine(const Value& line) {
+        const std::string& kind = line["event"].str();
+        if (!line["conversation_id"].str().empty()) session = line["conversation_id"].str();
+        if (kind == "step_update") {
+            const Value& step = line["step_update"];
+            if (const Value* delta = find(step, "text_delta"); delta && !delta->str().empty()) {
+                said = true;
+                out(event("text", delta->str()));
+            }
+            const Value* name = find(step, "tool_name");
+            if (name && !name->str().empty()) {
+                const Value* index = find(step, "step_index");
+                const std::string key = name->str() + std::to_string(index ? index->integer() : -1);
+                if (key != lastStep) {
+                    lastStep = key;
+                    if (said) out(event("break"));
+                    out(event("tool", shorten(name->str())));
+                }
+            }
+        } else if (kind == "result") {
+            const Value& result = line["result"];
+            if (!result["conversation_id"].str().empty()) session = result["conversation_id"].str();
+            if (!said && !result["response"].str().empty()) {
+                said = true;
+                out(event("text", result["response"].str()));
+            }
+            if (result["status"].str() == "ERROR") {
+                const std::string& why = result["error"].str();
+                error(why.empty() ? "Antigravity reported an error." : why);
+            }
+        }
+    }
+
+    void line(const Value& value) {
+        if (which == kClaude) claudeLine(value);
+        else if (which == kCodex) codexLine(value);
+        else if (which == kOpenCode) openCodeLine(value);
+        else antigravityLine(value);
+    }
 };
 
 }  // namespace
@@ -183,29 +299,34 @@ void stop(const std::string& run) {
 }
 
 void send(const Value& request, const std::function<bool(const Value&)>& emit) {
-    const bool claude = request["provider"].str() == "claude";
+    const int tool = toolOf(request["provider"].str());
     const std::string& run = request["run"].str();
     const std::string& project = request["project"].str();
     const std::string& prompt = request["prompt"].str();
-    Translator translator{claude, emit, {}};
+    Translator translator{tool, emit, {}};
 
-    if (!plain(request["session"].str()) || !plain(request["model"].str()) ||
+    if (tool < 0 || !plain(request["session"].str()) ||
+        !plain(request["model"].str(), tool == kOpenCode ? "/:" : "") ||
         !plain(request["effort"].str()) || prompt.empty())
         return translator.error("That request isn't valid.");
     if (!library::knownProject(project))
         return translator.error("That folder isn't in your project list.");
-    const std::wstring program = process::find(claude ? L"claude" : L"codex");
-    if (program.empty())
-        return translator.error(claude ? "Claude Code isn't installed." : "Codex isn't installed.");
-
-    auto child = process::start(program, arguments(claude, request), true, process::widen(project));
-    if (!child) return translator.error("Couldn't start the command line tool.");
+    const std::wstring program = process::find(kPrograms[tool]);
+    if (program.empty()) return translator.error(std::string(kToolNames[tool]) + " isn't installed.");
+    if (tool == kAntigravity && (program.ends_with(L".cmd") || prompt.size() > 24000))
+        return translator.error(prompt.size() > 24000 ? "That message is too long for Antigravity."
+                                                      : "Pick agy.exe in Settings, not a script.");
     // A thread from a tool that can't be continued gets a new session that is told what was said.
     const std::string& from = request["thread"]["source"].str();
     std::string input = prompt;
-    if (request["session"].str().empty() && !from.empty() && from != "claude" &&
-        from != "claude-app" && from != "codex")
+    if (request["session"].str().empty() && !from.empty() && toolOf(from) < 0 && from != "claude-app")
         input = library::context(from, request["thread"]["id"].str()) + prompt;
+    if (tool == kAntigravity && input.size() > 24000) input = prompt;  // Too long for its argument.
+
+    auto child =
+        process::start(program, arguments(tool, request, input), true, process::widen(project));
+    if (!child) return translator.error("Couldn't start the command line tool.");
+    if (tool == kAntigravity) input.clear();
     DWORD written = 0;
     WriteFile(child->input, input.data(), static_cast<DWORD>(input.size()), &written, nullptr);
     CloseHandle(child->input);  // Tells the tool the message is complete.
@@ -216,8 +337,7 @@ void send(const Value& request, const std::function<bool(const Value&)>& emit) {
     // A reply continues the thread it was written in, whatever tool that thread came from.
     const std::string keptId = request["thread"]["id"].str();
     const std::string keptSource = !keptId.empty() ? request["thread"]["source"].str()
-                                   : claude        ? "claude"
-                                                   : "codex";
+                                   : kToolIds[tool];
     bool announced = false;
     bool cancelled = false;
     while (translator.alive) {
@@ -238,11 +358,11 @@ void send(const Value& request, const std::function<bool(const Value&)>& emit) {
                 if (noise.size() < 600) noise += text + "\n";
                 continue;
             }
-            claude ? translator.claudeLine(line) : translator.codexLine(line);
+            translator.line(line);
             if (!announced && !translator.session.empty()) {
                 announced = true;
                 library::remember(keptSource, keptId.empty() ? translator.session : keptId,
-                                  prompt, project, claude ? "claude" : "codex", translator.session);
+                                  prompt, project, kToolIds[tool], translator.session);
                 Value started = event("session");
                 started.set("id", translator.session);
                 translator.out(started);
@@ -262,7 +382,7 @@ void send(const Value& request, const std::function<bool(const Value&)>& emit) {
         translator.error(noise.empty() ? "The tool stopped with an error." : noise);
     if (announced)
         library::remember(keptSource, keptId.empty() ? translator.session : keptId, prompt, project,
-                          claude ? "claude" : "codex", translator.session);
+                          kToolIds[tool], translator.session);
     translator.out(event("done"));
 }
 
