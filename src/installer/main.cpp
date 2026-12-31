@@ -1,19 +1,26 @@
-// The installer's window. For now it only shows what installing will look like: nothing is
-// copied, written or registered.
+// Setup's window: installs, updates and removes T3 Code Native (install.cpp does the work).
+//   T3Setup-x.y.z.exe                  the screens
+//   T3Setup-x.y.z.exe --silent         install or update with the choices made last time
+//   Uninstall.exe --uninstall [--silent]
 
 #include <windows.h>
 #include <windowsx.h>
 #include <dwmapi.h>
+#include <shellapi.h>
+#include <shobjidl.h>
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <string>
+#include <thread>
 
 #include "draw.h"
 #include "include/core/SkBlurTypes.h"
 #include "include/core/SkMaskFilter.h"
 #include "include/core/SkSurface.h"
 #include "include/effects/SkGradientShader.h"
+#include "install.h"
 
 namespace {
 
@@ -21,11 +28,14 @@ using ui::colors;
 
 constexpr int kWidth = 720, kHeight = 480;  // Before display scaling.
 
-enum class Screen { Welcome, Options, Installing, Done };
+enum class Screen { Welcome, Options, Working, Done, Failed, Remove };
 enum Press {
-    kCloseWindow, kMinimizeWindow, kInstall, kCustomize, kBack, kBrowse, kCancel, kFinish, kLaunch,
-    kDesktop, kStartMenu, kAtSignIn,  // The checkboxes, in the order of Setup::chosen.
+    kCloseWindow, kMinimizeWindow, kInstall, kCustomize, kBack, kBrowse, kFinish, kRemove, kLaunch,
+    kDesktop, kStartMenu, kAtSignIn,
 };
+constexpr UINT kProgressMessage = WM_APP + 1;  // wParam: thousandths; lParam: what is happening.
+constexpr UINT kDoneMessage = WM_APP + 2;      // lParam: why it failed, owned by the receiver.
+constexpr UINT_PTR kFrameTimer = 1;
 
 struct Setup {
     Screen screen = Screen::Welcome;
@@ -34,10 +44,25 @@ struct Setup {
     int hovered = -1;
     float scale = 1;
     HICON icon = nullptr;
-    bool chosen[3] = {true, true, false};
+    install::Existing installed;  // What was there when setup opened.
+    install::Choices choices;
+    bool running = false;  // The installed app is open.
+    bool removing = false;
     bool launch = true;
-    ULONGLONG started = 0;  // When the pretend install began.
+    float target = 0, shown = 0;  // The progress bar.
+    const wchar_t* step = L"";
+    bool finished = false;  // The work is over; the bar is catching up.
+    std::wstring error;
 } setup;
+
+std::string narrow(const std::wstring& s) {
+    std::string out(WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0,
+                                        nullptr, nullptr),
+                    '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(),
+                        static_cast<int>(out.size()), nullptr, nullptr);
+    return out;
+}
 
 // A button whose press is told apart by its number.
 void button(ui::View& view, const SkRect& r, const std::string& label, Press press,
@@ -60,15 +85,30 @@ void windowButton(ui::View& view, float left, ui::Icon which, Press press) {
 void welcome(ui::View& view) {
     SkCanvas& canvas = view.canvas;
     const float middle = kWidth / 2.0f;
+    const std::string mine = narrow(install::version()), theirs = narrow(setup.installed.version);
+    const int order = setup.installed.found ? install::compare(setup.installed.version, install::version()) : 0;
+    const std::string note = !setup.installed.found ? "A small, fast home for Claude Code and Codex."
+                             : order < 0 ? "Version " + theirs + " is installed. Your settings and chats stay."
+                             : order > 0 ? "A newer version, " + theirs + ", is already installed."
+                                         : "This version is already installed.";
+    const std::string go = !setup.installed.found ? "Install"
+                           : order < 0 ? "Update to " + mine
+                           : order > 0 ? "Install " + mine + " anyway"
+                                       : "Reinstall";
     ui::centered(canvas, "T3 Code Native", middle, 232, ui::font(30, true), colors().text);
-    ui::centered(canvas, "A small, fast home for Claude Code and Codex.", middle, 262, ui::font(14.5f),
-                 colors().muted);
-    button(view, SkRect::MakeXYWH(middle - 120, 306, 240, 42), "Install", kInstall, true);
-    button(view, SkRect::MakeXYWH(middle - 120, 358, 240, 36), "Customize", kCustomize);
+    ui::centered(canvas, note, middle, 262, ui::font(14.5f), colors().muted);
+    button(view, SkRect::MakeXYWH(middle - 120, 302, 240, 42), go, kInstall, true);
+    button(view, SkRect::MakeXYWH(middle - 120, 354, 240, 36), "Customize", kCustomize);
+    if (setup.running)
+        ui::centered(canvas, "T3 Code Native is open. It will close while this runs.", middle, 418,
+                     ui::font(12.5f), colors().warning);
 }
 
 void checkbox(ui::View& view, float x, float y, const std::string& label, Press press) {
-    const bool on = press == kLaunch ? setup.launch : setup.chosen[press - kDesktop];
+    const bool on = press == kLaunch      ? setup.launch
+                    : press == kDesktop   ? setup.choices.desktop
+                    : press == kStartMenu ? setup.choices.startMenu
+                                          : setup.choices.signIn;
     const SkRect row = SkRect::MakeXYWH(x - 8, y - 6, press == kLaunch ? 200.0f : 320.0f, 32);
     if (view.hit(row, ui::Action::Continue, press))
         ui::round(view.canvas, row, 8, view.hover(colors().raised));
@@ -88,8 +128,8 @@ void options(ui::View& view) {
     const SkRect field = SkRect::MakeXYWH(48, 162, 512, 38);
     ui::box(canvas, field, 9, colors().card, colors().border);
     ui::icon(canvas, ui::kFolder, 60, 173, 16, colors().muted);
-    ui::text(canvas, "%LOCALAPPDATA%\\Programs\\T3 Code Native", 86, 186, ui::font(13.5f),
-             colors().text);
+    ui::text(canvas, ui::fit(narrow(setup.choices.folder), ui::font(13.5f), 460), 86, 186,
+             ui::font(13.5f), colors().text);
     button(view, SkRect::MakeXYWH(570, 162, 102, 38), "Browse", kBrowse);
 
     checkbox(view, 48, 232, "Desktop shortcut", kDesktop);
@@ -97,33 +137,48 @@ void options(ui::View& view) {
     checkbox(view, 48, 308, "Open when I sign in", kAtSignIn);
 
     button(view, SkRect::MakeXYWH(48, 390, 100, 38), "Back", kBack);
-    button(view, SkRect::MakeXYWH(532, 390, 140, 38), "Install", kInstall, true);
+    button(view, SkRect::MakeXYWH(532, 390, 140, 38), setup.installed.found ? "Update" : "Install",
+           kInstall, true);
 }
 
-constexpr UINT_PTR kProgressTimer = 1;
-constexpr float kDuration = 4000;  // Milliseconds the preview takes to fill the bar.
-
-float progress() {
-    return std::min(1.0f, static_cast<float>(GetTickCount64() - setup.started) / kDuration);
-}
-
-void installing(ui::View& view) {
+void working(ui::View& view) {
     SkCanvas& canvas = view.canvas;
-    const float middle = kWidth / 2.0f, done = progress();
-    ui::centered(canvas, "Installing T3 Code Native", middle, 190, ui::font(22, true), colors().text);
-    const char* step = done < 0.35f   ? "Copying the app\xE2\x80\xA6"
-                       : done < 0.7f  ? "Copying the backend\xE2\x80\xA6"
-                       : done < 0.9f  ? "Creating shortcuts\xE2\x80\xA6"
-                                      : "Finishing up\xE2\x80\xA6";
-    ui::centered(canvas, step, middle, 220, ui::font(14), colors().muted);
+    const float middle = kWidth / 2.0f;
+    const char* title = setup.removing          ? "Removing T3 Code Native"
+                        : setup.installed.found ? "Updating T3 Code Native"
+                                                : "Installing T3 Code Native";
+    ui::centered(canvas, title, middle, 200, ui::font(22, true), colors().text);
+    ui::centered(canvas, narrow(setup.step) + "\xE2\x80\xA6", middle, 230, ui::font(14), colors().muted);
 
-    const SkRect track = SkRect::MakeXYWH(middle - 200, 250, 400, 8);
+    const SkRect track = SkRect::MakeXYWH(middle - 200, 260, 400, 8);
     ui::round(canvas, track, 4, colors().raised);
-    ui::round(canvas, SkRect::MakeXYWH(track.left(), track.top(), std::max(8.0f, 400 * done), 8), 4,
-              colors().accent);
-    ui::centered(canvas, std::to_string(static_cast<int>(done * 100)) + "%", middle, 286,
-                 ui::font(13), colors().dim);
-    button(view, SkRect::MakeXYWH(middle - 60, 370, 120, 36), "Cancel", kCancel);
+    ui::round(canvas, SkRect::MakeXYWH(track.left(), track.top(), std::max(8.0f, 400 * setup.shown), 8),
+              4, colors().accent);
+    ui::centered(canvas, std::to_string(static_cast<int>(setup.shown * 100 + 0.5f)) + "%", middle, 296,
+                 ui::font(13), colors().muted);
+}
+
+void failed(ui::View& view) {
+    SkCanvas& canvas = view.canvas;
+    const float middle = kWidth / 2.0f;
+    canvas.drawCircle(middle, 140, 38, ui::fill(ui::faded(colors().error, 0.18f)));
+    ui::icon(canvas, ui::kCross, middle - 18, 122, 36, colors().error);
+    ui::centered(canvas, setup.removing ? "Couldn't remove it" : "Couldn't install", middle, 224,
+                 ui::font(24, true), colors().text);
+    ui::centered(canvas, narrow(setup.error), middle, 254, ui::font(14), colors().muted);
+    button(view, SkRect::MakeXYWH(middle - 120, 316, 240, 42), "Try again",
+           setup.removing ? kRemove : kInstall, true);
+    button(view, SkRect::MakeXYWH(middle - 120, 368, 240, 36), "Close", kCloseWindow);
+}
+
+void confirmRemove(ui::View& view) {
+    SkCanvas& canvas = view.canvas;
+    const float middle = kWidth / 2.0f;
+    ui::centered(canvas, "Uninstall T3 Code Native?", middle, 232, ui::font(26, true), colors().text);
+    ui::centered(canvas, "Your settings and chats are kept.", middle, 262, ui::font(14.5f),
+                 colors().muted);
+    button(view, SkRect::MakeXYWH(middle - 120, 306, 240, 42), "Uninstall", kRemove, true);
+    button(view, SkRect::MakeXYWH(middle - 120, 358, 240, 36), "Cancel", kCloseWindow);
 }
 
 void done(ui::View& view) {
@@ -131,11 +186,15 @@ void done(ui::View& view) {
     const float middle = kWidth / 2.0f;
     canvas.drawCircle(middle, 140, 38, ui::fill(ui::faded(colors().success, 0.16f)));
     ui::icon(canvas, ui::kCheck, middle - 22, 118, 44, colors().success);
-    ui::centered(canvas, "You're all set", middle, 224, ui::font(26, true), colors().text);
-    ui::centered(canvas, "T3 Code Native is ready to use.", middle, 252, ui::font(14.5f),
-                 colors().muted);
-    checkbox(view, middle - 82, 290, "Open it when I finish", kLaunch);
-    button(view, SkRect::MakeXYWH(middle - 120, 346, 240, 42), "Finish", kFinish, true);
+    ui::centered(canvas, setup.removing ? "Uninstalled" : "You're all set", middle, 224,
+                 ui::font(26, true), colors().text);
+    ui::centered(canvas,
+                 setup.removing ? "T3 Code Native has been removed."
+                                : "T3 Code Native " + narrow(install::version()) + " is ready to use.",
+                 middle, 252, ui::font(14.5f), colors().muted);
+    if (!setup.removing) checkbox(view, middle - 82, 290, "Open it when I finish", kLaunch);
+    button(view, SkRect::MakeXYWH(middle - 120, 346, 240, 42), setup.removing ? "Close" : "Finish",
+           kFinish, true);
 }
 
 // The app icon's twilight, full size: an aurora over layers of soft cloud, slowly drifting.
@@ -209,12 +268,15 @@ void draw(SkCanvas& canvas) {
     backdrop(canvas);
     if (setup.screen == Screen::Welcome) welcome(view);
     else if (setup.screen == Screen::Options) options(view);
-    else if (setup.screen == Screen::Installing) installing(view);
+    else if (setup.screen == Screen::Working) working(view);
+    else if (setup.screen == Screen::Failed) failed(view);
+    else if (setup.screen == Screen::Remove) confirmRemove(view);
     else done(view);
-    ui::centered(canvas, "Preview \xC2\xB7 nothing is installed yet", kWidth / 2.0f, kHeight - 20,
+    ui::centered(canvas, "Version " + narrow(install::version()), kWidth / 2.0f, kHeight - 20,
                  ui::font(12), colors().muted);
     windowButton(view, kWidth - 82, ui::kStop, kMinimizeWindow);  // Drawn as a dash.
-    windowButton(view, kWidth - 44, ui::kCross, kCloseWindow);
+    if (setup.screen != Screen::Working)  // Stopping halfway would help nobody.
+        windowButton(view, kWidth - 44, ui::kCross, kCloseWindow);
 }
 
 void render(HWND window, HDC screen) {
@@ -234,7 +296,7 @@ void render(HWND window, HDC screen) {
             surface->getCanvas()->scale(setup.scale, setup.scale);
             draw(*surface->getCanvas());
         }
-        if (setup.screen == Screen::Welcome) {  // The app's icon, above its name.
+        if (setup.screen == Screen::Welcome || setup.screen == Screen::Remove) {  // The app's icon, above its name.
             const int size = static_cast<int>(96 * setup.scale);
             DrawIconEx(memory, (width - size) / 2, static_cast<int>(84 * setup.scale), setup.icon,
                        size, size, 0, nullptr, DI_NORMAL);
@@ -260,21 +322,65 @@ int hitAt(LPARAM position) {
     return -1;
 }
 
-void press(HWND window, int which) {
-    if (which == kCloseWindow || which == kFinish) DestroyWindow(window);
-    else if (which == kMinimizeWindow) ShowWindow(window, SW_MINIMIZE);
-    else if (which == kCustomize) setup.screen = Screen::Options;
-    else if (which == kBack) setup.screen = Screen::Welcome;
-    else if (which == kInstall) {
-        setup.screen = Screen::Installing;
-        setup.started = GetTickCount64();
-        SetTimer(window, kProgressTimer, 30, nullptr);
-    } else if (which == kCancel) {
-        setup.screen = Screen::Welcome;
-        KillTimer(window, kProgressTimer);
+// Installs or removes on a worker thread, reporting to the window.
+void start(HWND window) {
+    setup.screen = Screen::Working;
+    setup.target = setup.shown = 0;
+    setup.finished = false;
+    setup.step = L"Starting";
+    std::thread([window, choices = setup.choices, removing = setup.removing] {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // For shortcuts.
+        const install::Progress progress = [window](float done, const wchar_t* step) {
+            PostMessageW(window, kProgressMessage, static_cast<WPARAM>(done * 1000),
+                         reinterpret_cast<LPARAM>(step));
+        };
+        auto* error = new std::wstring(removing ? install::remove(progress)
+                                                : install::run(choices, progress));
+        CoUninitialize();
+        if (!PostMessageW(window, kDoneMessage, 0, reinterpret_cast<LPARAM>(error))) delete error;
+    }).detach();
+}
+
+// Picks where to install; its own folder is added unless that is what was picked.
+void browse(HWND window) {
+    IFileOpenDialog* dialog = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&dialog))))
+        return;
+    DWORD options = 0;
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+    IShellItem* item = nullptr;
+    PWSTR path = nullptr;
+    if (SUCCEEDED(dialog->Show(window)) && SUCCEEDED(dialog->GetResult(&item)) &&
+        SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+        std::wstring folder = path;
+        while (!folder.empty() && folder.back() == L'\\') folder.pop_back();
+        const std::wstring leaf = folder.substr(folder.find_last_of(L'\\') + 1);
+        if (_wcsicmp(leaf.c_str(), L"T3 Code Native") != 0) folder += L"\\T3 Code Native";
+        setup.choices.folder = folder;
     }
+    CoTaskMemFree(path);
+    if (item) item->Release();
+    dialog->Release();
+}
+
+void press(HWND window, int which) {
+    if (which == kCloseWindow) DestroyWindow(window);
+    else if (which == kMinimizeWindow) ShowWindow(window, SW_MINIMIZE);
+    else if (which == kFinish) {
+        if (!setup.removing && setup.launch)
+            ShellExecuteW(nullptr, L"open", install::launchPath(setup.choices.folder).c_str(), nullptr,
+                          setup.choices.folder.c_str(), SW_SHOWNORMAL);
+        DestroyWindow(window);
+    } else if (which == kCustomize) setup.screen = Screen::Options;
+    else if (which == kBack) setup.screen = Screen::Welcome;
+    else if (which == kBrowse) browse(window);
+    else if (which == kInstall || which == kRemove) start(window);
     else if (which == kLaunch) setup.launch ^= true;
-    else if (which >= kDesktop && which <= kAtSignIn) setup.chosen[which - kDesktop] ^= true;
+    else if (which == kDesktop) setup.choices.desktop ^= true;
+    else if (which == kStartMenu) setup.choices.startMenu ^= true;
+    else if (which == kAtSignIn) setup.choices.signIn ^= true;
     setup.hovered = -1;
     InvalidateRect(window, nullptr, FALSE);
 }
@@ -320,19 +426,32 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             return 0;
         }
         case WM_KEYDOWN:
-            if (wparam == VK_ESCAPE) DestroyWindow(window);
+            if (wparam == VK_ESCAPE && setup.screen != Screen::Working) DestroyWindow(window);
             return 0;
         case WM_TIMER:
-            if (wparam == 2) {  // The backdrop drifts, unless nobody can see it.
-                if (!IsIconic(window)) InvalidateRect(window, nullptr, FALSE);
-                return 0;
+            if (setup.screen == Screen::Working) {
+                setup.shown += (setup.target - setup.shown) * 0.2f;
+                if (setup.finished && setup.shown > 0.995f) {
+                    setup.screen = setup.error.empty() ? Screen::Done : Screen::Failed;
+                    setup.hovered = -1;
+                }
             }
-            if (progress() >= 1) {
-                KillTimer(window, kProgressTimer);
-                setup.screen = Screen::Done;
-                setup.hovered = -1;
-            }
-            InvalidateRect(window, nullptr, FALSE);
+            // The backdrop drifts, unless nobody can see it.
+            if (!IsIconic(window)) InvalidateRect(window, nullptr, FALSE);
+            return 0;
+        case kProgressMessage:
+            setup.target = wparam / 1000.0f;
+            setup.step = reinterpret_cast<const wchar_t*>(lparam);
+            return 0;
+        case kDoneMessage: {
+            std::unique_ptr<std::wstring> error(reinterpret_cast<std::wstring*>(lparam));
+            setup.error = *error;
+            setup.finished = true;
+            if (!setup.error.empty()) setup.shown = setup.target = 1;
+            return 0;
+        }
+        case WM_CLOSE:
+            if (setup.screen != Screen::Working) DestroyWindow(window);
             return 0;
         case WM_DESTROY:
             PostQuitMessage(0);
@@ -343,7 +462,62 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
 
 }  // namespace
 
+namespace {
+
+// Uninstall.exe cannot delete itself, so it carries on from a copy in the temp folder.
+bool moveToTemp(bool silent) {
+    wchar_t self[MAX_PATH], temp[MAX_PATH];
+    if (!GetModuleFileNameW(nullptr, self, MAX_PATH) || !GetTempPathW(MAX_PATH, temp)) return false;
+    const std::wstring copy = std::wstring(temp) + L"T3Uninstall-" + std::to_wstring(GetCurrentProcessId()) + L".exe";
+    if (!CopyFileW(self, copy.c_str(), FALSE)) return false;
+    std::wstring command = L"\"" + copy + L"\" --uninstall --after " + std::to_wstring(GetCurrentProcessId()) +
+                           (silent ? L" --silent" : L"");
+    STARTUPINFOW startup{sizeof(startup)};
+    PROCESS_INFORMATION info{};
+    if (!CreateProcessW(copy.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, temp,
+                        &startup, &info))
+        return false;
+    CloseHandle(info.hThread);
+    CloseHandle(info.hProcess);
+    return true;
+}
+
+void waitFor(DWORD process) {
+    if (const HANDLE handle = OpenProcess(SYNCHRONIZE, FALSE, process)) {
+        WaitForSingleObject(handle, 10000);
+        CloseHandle(handle);
+    }
+}
+
+}  // namespace
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+    bool silent = false, uninstall = false;
+    DWORD after = 0;
+    int count = 0;
+    if (wchar_t** words = CommandLineToArgvW(GetCommandLineW(), &count)) {
+        for (int i = 1; i < count; ++i) {
+            const std::wstring word = words[i];
+            silent |= word == L"--silent";
+            uninstall |= word == L"--uninstall";
+            if (word == L"--after" && i + 1 < count) after = std::wcstoul(words[++i], nullptr, 10);
+        }
+        LocalFree(words);
+    }
+    if (uninstall && !after) return moveToTemp(silent) ? 0 : 1;
+    if (after) waitFor(after);
+
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    setup.installed = install::existing();
+    setup.choices = setup.installed.choices;
+    setup.removing = uninstall;
+    if (silent) {
+        const install::Progress quiet = [](float, const wchar_t*) {};
+        return (uninstall ? install::remove(quiet) : install::run(setup.choices, quiet)).empty() ? 0 : 1;
+    }
+    setup.running = setup.installed.found && install::appRunning(setup.choices.folder);
+    if (uninstall) setup.screen = Screen::Remove;
+
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     setup.scale = GetDpiForSystem() / 96.0f;
     setup.model.motion.hover = 1;
@@ -374,7 +548,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     const DWM_WINDOW_CORNER_PREFERENCE round = DWMWCP_ROUND;  // Windows 11; 10 ignores it.
     DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &round, sizeof(round));
     ShowWindow(window, offScreen ? SW_SHOWNOACTIVATE : show);
-    SetTimer(window, 2, 40, nullptr);
+    SetTimer(window, kFrameTimer, 30, nullptr);
 
     MSG message;
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
