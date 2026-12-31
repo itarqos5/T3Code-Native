@@ -21,6 +21,8 @@ import (
 	"io"
 	"net"
 	"os"
+	"runtime"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"time"
@@ -219,6 +221,16 @@ func run(ctx context.Context, server *tsnet.Server, token, target string, report
 }
 
 func main() {
+	// It sits idle beside the app: collect often and keep few threads, for a fraction of the memory.
+	debug.SetGCPercent(20)
+	runtime.GOMAXPROCS(2)
+	// Go hands freed memory back to Windows lazily. Starting up leaves a lot of it, so give it back.
+	go func() {
+		for range time.Tick(30 * time.Second) {
+			debug.FreeOSMemory()
+		}
+	}()
+
 	folder := flag.String("state", "", "where the sign-in is kept")
 	name := flag.String("hostname", "t3native", "this PC's name on the tailnet")
 	target := flag.String("peer", "", "loopback address that answers other PCs")
