@@ -1,6 +1,6 @@
 # T3 Code Native (T3++)
 
-A native C++ take on [T3 Code](https://github.com/pingdotgg/t3code), the GUI for coding agents. The interface is drawn with Skia and the backend is plain C++, with no Electron, browser or Node.js in the app itself. The aim is the same look and feel while staying small and quick. When idle it has used about 35 MB of memory for the window and 15 MB for the backend.
+A native C++ take on [T3 Code](https://github.com/pingdotgg/t3code), the GUI for coding agents. The interface is drawn with Skia and the backend is plain C++, with no Electron, browser or Node.js in the app itself. The aim is the same look and feel while staying small and quick. With a few chats open and idle it has used about 12 MB of private memory for the window and 12 MB for the backend, plus about 8 MB for T3 Connect when that is on.
 
 This is a personal project and is not affiliated with T3 Code or its authors. It targets **Windows 10 and 11**, **English only**, with **Claude Code** and **Codex** as the agents.
 
