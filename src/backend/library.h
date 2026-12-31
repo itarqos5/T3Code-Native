@@ -17,6 +17,9 @@ json::Value removeProject(const std::string& path);
 // With tail, a long file gives only its end, at once, and "partial": true.
 json::Value messages(const std::string& source, const std::string& id, bool tail = false);
 std::string locate(const std::string& source, const std::string& id);  // A session's file.
+// The commands and helpers a Claude session started that haven't finished, oldest first:
+// [{what, since, background}]. Reads only what was added to the file since the last call.
+json::Value unfinished(const std::string& file, long long started);
 json::Value codexModels();  // The models Codex offers this account.
 bool knownProject(const std::string& path);
 json::Value changes(const std::string& path);  // Uncommitted lines added and removed.

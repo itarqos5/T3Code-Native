@@ -768,6 +768,96 @@ std::string locate(const std::string& source, const std::string& id) {
     return {};
 }
 
+json::Value unfinished(const std::string& file, long long started) {
+    struct Call {
+        std::string id, what, task;  // task: what Claude Code calls it once in the background.
+        long long since = 0;
+        bool background = false;
+    };
+    struct Tracked {
+        uintmax_t end = 0;
+        std::vector<Call> calls;
+    };
+    static std::mutex reading;
+    static std::map<std::string, Tracked> files;
+
+    Value list = Value::array();
+    if (file.empty()) return list;
+    const std::lock_guard guard(reading);
+    Tracked& tracked = files[file];
+    std::error_code error;
+    const fs::path path = fromUtf8(file);
+    const uintmax_t size = fs::file_size(path, error);
+    if (error) return list;
+    if (size < tracked.end) tracked = {};
+    if (!tracked.end && size > 8 << 20) tracked.end = size - (8 << 20);
+    auto& calls = tracked.calls;
+    const auto drop = [&](const std::string& id) {
+        std::erase_if(calls, [&](const Call& c) { return c.id == id || (!c.task.empty() && c.task == id); });
+    };
+    // A background command ends with a note naming the call, not with its result.
+    const auto noted = [&](const std::string& text) {
+        if (!text.starts_with("<task-notification>") || text.find("<status>") == std::string::npos) return;
+        const size_t from = text.find("<tool-use-id>");
+        const size_t to = text.find("</tool-use-id>");
+        if (from != std::string::npos && to != std::string::npos && to > from + 13)
+            drop(text.substr(from + 13, to - from - 13));
+    };
+    if (size > tracked.end)
+        tracked.end = eachRecord(path, tracked.end, "\"type\":", "\"type\":\"api-request", [&](const Value& line) {
+            if (line["isSidechain"].truth()) return;
+            const std::string& type = line["type"].str();
+            if (type == "queue-operation") return noted(line["content"].str());
+            const Value& content = line["message"]["content"];
+            if (type == "user") noted(content.str());
+            for (const Value& part : content.items) {
+                const std::string& kind = part["type"].str();
+                if (type == "assistant" && kind == "tool_use") {
+                    const std::string& name = part["name"].str();
+                    const Value& input = part["input"];
+                    if (name == "TaskStop") drop(input["task_id"].str());
+                    // Only what can take a while.
+                    if (name != "Bash" && name != "PowerShell" && name != "Agent" && name != "Task") continue;
+                    std::string what = input["command"].str();
+                    if (what.empty()) what = input["description"].str();
+                    what.resize(std::min(what.size(), what.find('\n')));
+                    if (what.size() > 200) {
+                        size_t cut = 200;
+                        while (cut > 0 && (what[cut] & 0xC0) == 0x80) --cut;
+                        what.resize(cut);
+                    }
+                    calls.push_back({part["id"].str(), what.empty() ? name : what, {},
+                                     isoMs(line["timestamp"].str())});
+                    if (calls.size() > 40) calls.erase(calls.begin());
+                } else if (type == "user" && kind == "tool_result") {
+                    const std::string& id = part["tool_use_id"].str();
+                    const auto call = std::find_if(calls.begin(), calls.end(),
+                                                   [&](const Call& c) { return c.id == id; });
+                    if (call == calls.end()) continue;
+                    const std::string said = textOf(part["content"]);
+                    const bool command = said.starts_with("Command running in background with ID: ");
+                    if (command || said.starts_with("Async agent launched")) {
+                        call->background = true;
+                        const size_t at = said.find(command ? "with ID: " : "agentId: ");
+                        if (at != std::string::npos) {
+                            const size_t from = at + 9;
+                            call->task = said.substr(from, said.find_first_of(". \r\n", from) - from);
+                        }
+                    } else {
+                        calls.erase(call);
+                    }
+                }
+            }
+        });
+    for (const Call& call : calls) {
+        if (call.since < started) continue;  // Left over from before the session was restarted.
+        Value row = Value::object();
+        row.set("what", call.what).set("since", call.since).set("background", call.background);
+        list.add(std::move(row));
+    }
+    return list;
+}
+
 json::Value codexModels() {
     const Value cache = json::parse(slice(home() / ".codex" / "models_cache.json", 4 << 20, false));
     Value list = Value::array();

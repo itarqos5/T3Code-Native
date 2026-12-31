@@ -28,6 +28,7 @@ using json::Value;
 struct Session {
     unsigned long pid = 0;
     std::string id, name, cwd, status, waitingFor, entrypoint;
+    long long started = 0;  // When the process began this session, ms since 1970.
 };
 
 fs::path claudeFolder() {
@@ -71,14 +72,15 @@ std::vector<Session> scan() {
         s.status = data["status"].str();
         s.waitingFor = data["waitingFor"].str();
         s.entrypoint = data["entrypoint"].str();
+        s.started = data["startedAt"].integer();
         if (s.pid && !s.id.empty() && alive(s.pid, data["procStart"].str()))
             found.push_back(std::move(s));
     }
     return found;
 }
 
-// When the session's conversation was last written, so the app knows to read it again.
-long long written(const std::string& id) {
+// The session's conversation file, once it has one.
+std::string fileOf(const std::string& id) {
     static std::mutex lock;
     static std::map<std::string, std::string> files;
     std::string file;
@@ -88,6 +90,11 @@ long long written(const std::string& id) {
         if (known.empty()) known = library::locate("claude", id);
         file = known;
     }
+    return file;
+}
+
+// When it was last written, so the app knows to read it again.
+long long written(const std::string& file) {
     if (file.empty()) return 0;
     std::error_code error;
     const auto size = fs::file_size(
@@ -285,7 +292,13 @@ Value sessions() {
         Value row = Value::object();
         row.set("id", s.id).set("name", s.name).set("cwd", s.cwd).set("status", s.status);
         row.set("waitingFor", s.waitingFor).set("canType", s.entrypoint == "cli");
-        row.set("written", written(s.id));
+        const std::string file = fileOf(s.id);
+        row.set("written", written(file));
+        Value waits = library::unfinished(file, s.started);
+        // Once a turn is over, only what was sent to the background can still be going.
+        if (s.status == "idle")
+            std::erase_if(waits.items, [](const Value& w) { return !w["background"].truth(); });
+        row.set("pending", std::move(waits));
         list.add(std::move(row));
     }
     Value result = Value::object();
