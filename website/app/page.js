@@ -76,6 +76,7 @@ export default function Home() {
           <li><b>Finds running sessions.</b> Claude Code open in a terminal shows up, and you can reply to it from the app.</li>
           <li><b>Reads your history.</b> Conversations from your agents, ready to continue.</li>
           <li><b>Code beside the chat.</b> Diffs and Git, a terminal, a browser preview, pull requests and issues.</li>
+          <li><b>Shows your usage.</b> Tokens, plan limits, and what it all would have cost at API prices.</li>
           <li><b>Talk or type.</b> Attach pictures and files, queue messages, approve actions.</li>
         </ul>
       </section>
