@@ -57,6 +57,18 @@ struct Message {
     long long at = 0;  // Milliseconds since 1970, 0 when unknown.
 };
 
+// A message waiting for the agent to finish.
+struct Queued {
+    int number = 0;
+    std::string key;  // source + id of its thread.
+    std::string text;
+    std::vector<std::string> files;
+    bool paused = false;   // Waits to be sent by hand.
+    bool sending = false;  // On its way to a terminal.
+    std::vector<Message> before;  // The conversation it follows.
+};
+
+
 struct ModelChoice {
     std::string id, name;  // An empty id is the tool's own default.
 };
@@ -132,6 +144,10 @@ struct Model {
     std::string search;
     bool searching = false;    // The command palette is open and has the keyboard.
     bool pickingProject = false;  // ... listing only projects.
+    bool addingFolder = false;    // ... browsing for a folder; search holds the path typed.
+    std::string browsing;         // The folder whose subfolders are listed.
+    std::vector<std::string> folders;
+    std::vector<Queued> queued;
     int paletteIndex = 0;
     int added = -1, removed = -1;  // Uncommitted lines in the shown project; -1 when unknown.
 
@@ -195,7 +211,8 @@ enum class Action {
     OpenMenu, PickMenu, CloseMenu, Palette, PaletteProjects, ClosePalette, ShowArchived, Send, Stop, NewThread, Archive, Restore,
     ChooseCommand, ResetCommand, Refresh, Attach, Voice,
     ImportAgain, RemoveProject, RunSetup, OpenFolder, OpenTerminal, CopyPath, OpenDataFolder,
-    ToggleWork, CopyMessage, CopyCode, ChatBottom, RemoveAttachment, OpenImage, Answer, Interrupt,
+    ToggleWork, CopyMessage, CopyCode, ChatBottom, RemoveAttachment, OpenImage, Answer, Interrupt, QueueNow, QueueRemove,
+    AddHere, BrowseInto, BrowseUp, PickFolder,
 };
 
 struct Hit {

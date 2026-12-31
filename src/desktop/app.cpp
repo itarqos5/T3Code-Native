@@ -381,6 +381,8 @@ void mergeLive() {
 void fetchMessages(HWND window, const ui::Thread& thread, Kind kind) {
     json::Value body = json::Value::object();
     body.set("source", thread.source).set("id", thread.id);
+    // Opening shows the end of a long conversation at once; the rest follows.
+    if (kind == Kind::Messages) body.set("tail", true);
     fetch(window, kind, L"POST", L"/messages", json::dump(body), keyOf(thread));
 }
 
@@ -587,6 +589,14 @@ void addToRun(const std::string& type, const std::string& text) {
 void finishRun(HWND window) {
     if (!state.run.active) return;
     state.run.active = false;
+    // After a failure or a stop, what was waiting is left for the person to send.
+    const bool failed = state.run.stopped || (!state.run.conversation.empty() &&
+                                              state.run.conversation.back().role == ui::Role::Error);
+    for (ui::Queued& item : state.model.queued) {
+        if (item.key != state.run.key) continue;
+        item.before = state.run.conversation;
+        item.paused |= failed;
+    }
     state.run.conversation.clear();
     changesFor.clear();  // The reply may have edited files.
     // Without a real thread there is nothing new to list, and listing would hide the error.
@@ -600,6 +610,7 @@ void finishRun(HWND window) {
     }
     if (state.model.sound) MessageBeep(MB_OK);
     if (created) fetch(window, Kind::Library, L"GET", L"/library");  // New order and title.
+    flushQueue(window);
 }
 
 void onEvent(HWND window, const Reply& reply) {
@@ -623,6 +634,8 @@ void onEvent(HWND window, const Reply& reply) {
             thread.id = event["id"].str();
             break;
         }
+        for (ui::Queued& item : model.queued)
+            if (item.key == state.run.key) item.key = source + event["id"].str();
         state.run.key = source + event["id"].str();
         if (viewing) updateBranch();
     } else if (type == "done") {
@@ -641,6 +654,31 @@ void onEvent(HWND window, const Reply& reply) {
 }
 
 // ---- Actions ----
+
+// Lists the folders under the path typed, up to its last slash.
+void listFolders() {
+    ui::Model& model = state.model;
+    const std::string folder = model.search.substr(0, model.search.find_last_of("\\/") + 1);
+    if (folder == model.browsing && !model.folders.empty()) return;
+    model.browsing = folder;
+    model.folders.clear();
+    if (folder.empty()) return;
+    WIN32_FIND_DATAW found;
+    const HANDLE search = FindFirstFileExW((widen(folder) + L"*").c_str(), FindExInfoBasic, &found,
+                                           FindExSearchLimitToDirectories, nullptr, 0);
+    if (search == INVALID_HANDLE_VALUE) return;
+    do {
+        const std::wstring name = found.cFileName;
+        if (!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || name == L"." || name == L".." ||
+            (found.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
+            continue;
+        model.folders.push_back(narrow(name.c_str()));
+    } while (model.folders.size() < 1000 && FindNextFileW(search, &found));
+    FindClose(search);
+    std::sort(model.folders.begin(), model.folders.end(), [](const std::string& a, const std::string& b) {
+        return _stricmp(a.c_str(), b.c_str()) < 0;
+    });
+}
 
 void sendPath(HWND window, const wchar_t* route, const std::string& path) {
     json::Value body = json::Value::object();
@@ -880,6 +918,7 @@ void act(HWND window, Action action, int arg) {
         case Action::Palette:
         case Action::PaletteProjects:
             model.searching = true;
+            model.addingFolder = false;
             model.pickingProject = action == Action::PaletteProjects;
             model.search.clear();
             model.searchAll = false;
@@ -891,9 +930,56 @@ void act(HWND window, Action action, int arg) {
             model.settingsPage = 8;
             model.pageScroll = 0;
             break;
-        case Action::AddFolder:
+        case Action::AddFolder: {  // Browsed in the palette, as T3 does.
+            wchar_t home[MAX_PATH] = L"C:";
+            GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH);
+            model.searching = model.addingFolder = true;
+            model.pickingProject = model.searchAll = false;
+            model.search = narrow(home) + "\\";
+            model.paletteIndex = 0;
+            listFolders();
+            break;
+        }
+        case Action::BrowseInto:
+            if (arg < static_cast<int>(model.folders.size())) {
+                model.searching = true;
+                model.search = model.browsing + model.folders[arg] + "\\";
+                model.paletteIndex = 0;
+                listFolders();
+            }
+            break;
+        case Action::BrowseUp: {
+            model.searching = true;
+            std::string up = model.browsing.substr(0, model.browsing.size() - 1);
+            up.erase(up.find_last_of("\\/") + 1);
+            if (!up.empty()) model.search = up;
+            model.paletteIndex = 0;
+            listFolders();
+            break;
+        }
+        case Action::AddHere:
+            sendPath(window, L"/projects/add", model.browsing);
+            break;
+        case Action::PickFolder:
             if (const std::string path = pick(window, Pick::Folder); !path.empty())
                 sendPath(window, L"/projects/add", path);
+            break;
+        case Action::QueueRemove:
+            std::erase_if(model.queued, [&](const ui::Queued& q) { return q.number == arg; });
+            break;
+        case Action::QueueNow:
+            for (ui::Queued& item : model.queued) {
+                if (item.number != arg) continue;
+                item.paused = false;
+                const ui::Live* live = ui::liveShown(model);
+                if (live && live->canType) {  // Straight into the terminal, busy or not.
+                    item.sending = true;
+                    state.typedAt[live->id] = GetTickCount64();
+                    typeToSession(window, live->id, item.text, "q:" + std::to_string(arg));
+                }
+                break;
+            }
+            flushQueue(window);
             break;
         case Action::ToggleSidebar:
             model.sidebarOpen = !model.sidebarOpen;
@@ -997,6 +1083,7 @@ void act(HWND window, Action action, int arg) {
             break;
         case Action::Stop:
             if (state.run.active) {
+                state.run.stopped = true;
                 json::Value body = json::Value::object();
                 body.set("run", state.run.id);
                 post(L"/stop", json::dump(body));
@@ -1114,54 +1201,43 @@ void start(HWND window) {
     fetch(window, Kind::Models, L"GET", L"/models");
 }
 
-void sendMessage(HWND window) {
+// Types a message into a running session's terminal.
+void typeToSession(HWND window, const std::string& session, const std::string& prompt,
+                   const std::string& tag) {
+    json::Value body = json::Value::object();
+    body.set("id", session).set("text", prompt);
+    state.model.error.clear();
+    fetch(window, Kind::Typed, L"POST", L"/live/send", json::dump(body), tag);
+}
+
+// Sends prompt to an agent run of its own, in the thread at index, or in a new one when -1.
+// before is what that thread already holds, for one that is not on screen. False if it can't.
+bool deliver(HWND window, int index, const std::string& prompt,
+             const std::vector<std::string>& files, const std::vector<ui::Message>& before) {
     ui::Model& model = state.model;
-    std::string prompt = editor::text();
-    const size_t first = prompt.find_first_not_of(" \n\t");
-    const bool files = !model.attachments.empty();
-    if (first == std::string::npos && !files) return;
-    if (state.run.active && !ui::liveShown(model)) return;
-    prompt = first == std::string::npos
-                 ? "Look at the attached files."
-                 : prompt.substr(first, prompt.find_last_not_of(" \n\t") - first + 1);
+    const bool viewing = index < 0 || index == model.thread;
     json::Value paths = json::Value::array();
-    if (files) {
-        prompt += ui::kAttached;
-        for (const std::string& path : model.attachments) {
-            prompt += path + "\n";
-            paths.add(json::Value(path));
-        }
-        prompt.pop_back();
-    }
+    for (const std::string& path : files) paths.add(json::Value(path));
 
-    // A session that is running takes the message in its own terminal.
-    if (const ui::Live* live = ui::liveShown(model)) {
-        const std::string typed = editor::text();
-        json::Value body = json::Value::object();
-        body.set("id", live->id).set("text", prompt);
-        model.error.clear();
-        fetch(window, Kind::Typed, L"POST", L"/live/send", json::dump(body), typed);
-        model.chatScroll = 0;
-        return;
-    }
-
-    // Continue the open thread when its tool allows; otherwise start one in the same folder.
+    // Continue the thread when its tool allows; otherwise start one in the same folder.
     int provider = model.provider;
     bool resume = false;
     std::string session;
-    if (!model.newThread && model.thread >= 0) {
-        const std::string& source = model.threads[model.thread].source;
-        const bool real = !standIn(model.threads[model.thread]);
+    if (index >= 0) {
+        const std::string& source = model.threads[index].source;
+        const bool real = !standIn(model.threads[index]);
         if (source == "claude" || source == "claude-app") provider = ui::kClaude, resume = real;
         else if (source == "codex") provider = ui::kCodex, resume = real;
-        if (resume) session = model.threads[model.thread].id;
+        if (resume) session = model.threads[index].id;
         else if (source == "t3code" || source == "opencode" || source == "kilo")
             resume = real;  // Stays in this thread; a new session is told what was said.
-        const auto found = resumable.find(keyOf(model.threads[model.thread]));
+        const auto found = resumable.find(keyOf(model.threads[index]));
         if (found != resumable.end()) provider = found->second.first, session = found->second.second, resume = true;
     }
-    const int project = ui::shownProject(model);
-    if (project < 0 || !model.enabled[provider]) return;
+    std::string project;
+    if (index >= 0 && resume) project = model.threads[index].project;
+    else if (viewing && ui::shownProject(model) >= 0) project = model.projects[ui::shownProject(model)].path;
+    if (project.empty() || !model.enabled[provider] || (!viewing && !resume)) return false;
 
     Run& run = state.run;
     run = {};
@@ -1172,14 +1248,14 @@ void sendMessage(HWND window) {
 
     json::Value body = json::Value::object();
     body.set("run", run.id).set("provider", kProviderIds[provider]);
-    body.set("project", model.projects[project].path).set("prompt", prompt);
+    body.set("project", project).set("prompt", prompt);
     body.set("model", model.chosenModel[provider]).set("effort", model.effort[provider]);
     body.set("access", model.access);
     body.set("session", session);
     body.set("attachments", std::move(paths));
     if (resume) {
         json::Value thread = json::Value::object();
-        thread.set("source", model.threads[model.thread].source).set("id", model.threads[model.thread].id);
+        thread.set("source", model.threads[index].source).set("id", model.threads[index].id);
         body.set("thread", std::move(thread));
     }
     run.kept = resume;
@@ -1187,22 +1263,98 @@ void sendMessage(HWND window) {
     if (!resume) {  // Show the new thread at once, under a stand-in id.
         model.threads.insert(model.threads.begin(),
                              {kProviderIds[provider], "new-" + run.id, ui::splitAttachments(prompt).first.substr(0, 90),
-                              model.projects[project].path, "", 0});
-        model.thread = 0;
+                              project, "", 0});
+        model.thread = index = 0;
         model.newThread = false;
         model.messages.clear();
         model.sidebarScroll = 0;
     }
-    run.key = keyOf(model.threads[model.thread]);
-    model.messages.push_back({ui::Role::User, prompt, nowMs()});
-    run.conversation = model.messages;
-    model.chatScroll = 0;
-    model.messagesLoading = false;
-    clearDraft();
-    updateBranch();
+    run.key = keyOf(model.threads[index]);
+    run.conversation = viewing ? model.messages : before;
+    run.conversation.push_back({ui::Role::User, prompt, nowMs()});
+    if (viewing) {
+        model.messages = run.conversation;
+        model.chatScroll = 0;
+        model.messagesLoading = false;
+        updateBranch();
+    }
     SetTimer(window, kRunTimer, 500, nullptr);
 
     listen(window, L"/send", json::dump(body), run.id, Kind::Event, Kind::Ended);
+    return true;
+}
+
+int threadOf(const std::string& key) {
+    const std::vector<ui::Thread>& threads = state.model.threads;
+    for (size_t i = 0; i < threads.size(); ++i)
+        if (keyOf(threads[i]) == key) return static_cast<int>(i);
+    return -1;
+}
+
+// Sends whatever is waiting and can go now.
+void flushQueue(HWND window) {
+    ui::Model& model = state.model;
+    for (size_t i = 0; i < model.queued.size(); ++i) {
+        ui::Queued& item = model.queued[i];
+        const int index = threadOf(item.key);
+        if (item.paused || item.sending || index < 0) continue;
+        if (const ui::Live* live = ui::liveOf(model, model.threads[index]); live && live->canType) {
+            // Just after sending, the session has not yet said it is busy.
+            if (live->status != "idle" || GetTickCount64() - state.typedAt[live->id] < 4000) continue;
+            state.typedAt[live->id] = GetTickCount64();
+            item.sending = true;
+            typeToSession(window, live->id, item.text, "q:" + std::to_string(item.number));
+        } else if (!live && !state.run.active) {
+            const ui::Queued taken = item;
+            model.queued.erase(model.queued.begin() + i);
+            if (!deliver(window, index, taken.text, taken.files, taken.before)) {
+                model.queued.insert(model.queued.begin() + i, taken);
+                model.queued[i].paused = true;
+                continue;
+            }
+            break;
+        }
+    }
+}
+
+void sendMessage(HWND window) {
+    ui::Model& model = state.model;
+    std::string prompt = editor::text();
+    const size_t first = prompt.find_first_not_of(" \n\t");
+    const bool files = !model.attachments.empty();
+    if (first == std::string::npos && !files) return;
+    prompt = first == std::string::npos
+                 ? "Look at the attached files."
+                 : prompt.substr(first, prompt.find_last_not_of(" \n\t") - first + 1);
+    if (files) {
+        prompt += ui::kAttached;
+        for (const std::string& path : model.attachments) prompt += path + "\n";
+        prompt.pop_back();
+    }
+    const int open = !model.newThread ? model.thread : -1;
+    const ui::Live* live = ui::liveShown(model);
+
+    // While the agent is busy the message waits its turn.
+    if (live ? live->status != "idle" : state.run.active) {
+        if (open < 0) {
+            model.error = "Another reply is still running.";
+            return;
+        }
+        static int numbers = 0;
+        model.queued.push_back({++numbers, keyOf(model.threads[open]), prompt, model.attachments,
+                                false, false, model.messages});
+        clearDraft();
+        model.chatScroll = 0;
+        return;
+    }
+
+    // A session that is running takes the message in its own terminal.
+    if (live) {
+        typeToSession(window, live->id, prompt, editor::text());
+        model.chatScroll = 0;
+        return;
+    }
+    if (deliver(window, open, prompt, model.attachments, {})) clearDraft();
 }
 
 void run(HWND window, ui::Action action, int arg) {
@@ -1280,7 +1432,22 @@ void onReply(HWND window, const Reply& reply) {
                                         answer["resume"]["id"].str()};
             ++model.messagesVersion;
             model.openWork.clear();
+            if (answer["partial"].truth())
+                fetchMessages(window, model.threads[model.thread], Kind::Earlier);
             break;
+        case Kind::Earlier: {  // The whole conversation, to put behind its end already shown.
+            if (!ok || viewingRun() || model.thread < 0 ||
+                reply.tag != keyOf(model.threads[model.thread]))
+                break;
+            const int shown = static_cast<int>(model.messages.size());
+            setMessages(answer);
+            const int more = static_cast<int>(model.messages.size()) - shown;
+            for (int& open : model.openWork) open += more;
+            if (model.selectFrom.message >= 0) model.selectFrom.message += more;
+            if (model.selectTo.message >= 0) model.selectTo.message += more;
+            ++model.messagesVersion;
+            break;
+        }
         case Kind::LiveMessages:  // The same conversation, grown: keep the place and selection.
             state.readingLive = false;
             if (ok && model.thread >= 0 && reply.tag == keyOf(model.threads[model.thread]))
@@ -1306,6 +1473,7 @@ void onReply(HWND window, const Reply& reply) {
                 redraw(window);
             }
             followLive(window);
+            flushQueue(window);
             break;
         }
         case Kind::Terminal: {
@@ -1317,6 +1485,17 @@ void onReply(HWND window, const Reply& reply) {
         }
         case Kind::Typed: {
             const std::string& why = answer["error"].str();
+            if (reply.tag.starts_with("q:")) {
+                const int number = std::atoi(reply.tag.c_str() + 2);
+                const bool sent = ok && why.empty();
+                if (sent)
+                    std::erase_if(model.queued, [&](const ui::Queued& q) { return q.number == number; });
+                for (ui::Queued& item : model.queued)
+                    if (item.number == number) item.sending = false, item.paused = true;
+                if (!sent) model.error = why.empty() ? "Couldn't send that." : why;
+                redraw(window);
+                break;
+            }
             if (!ok || !why.empty()) model.error = why.empty() ? "Couldn't send that." : why;
             else if (editor::text() == reply.tag) clearDraft();
             redraw(window);
@@ -1426,12 +1605,13 @@ void onSearchKey(HWND window, wchar_t c) {
             std::wstring pasted = static_cast<const wchar_t*>(GlobalLock(data));
             GlobalUnlock(data);
             pasted = pasted.substr(0, pasted.find_first_of(L"\r\n"));
-            model.search = (model.search + narrow(pasted.c_str())).substr(0, 80);
+            model.search = (model.search + narrow(pasted.c_str())).substr(0, 260);
         }
         CloseClipboard();
     }
     if (c == 127 || c == 22) {
         model.paletteIndex = 0;
+        if (model.addingFolder) listFolders();
         return redraw(window);
     }
     static wchar_t high = 0;
@@ -1443,11 +1623,12 @@ void onSearchKey(HWND window, wchar_t c) {
     } else if (IS_HIGH_SURROGATE(c)) {
         high = c;
         return;
-    } else if (c >= 32 && model.search.size() < 80) {
+    } else if (c >= 32 && model.search.size() < 260) {
         const wchar_t units[] = {IS_LOW_SURROGATE(c) ? high : c, IS_LOW_SURROGATE(c) ? c : L'\0', L'\0'};
         model.search += narrow(units);
     }
     model.paletteIndex = 0;
+    if (model.addingFolder) listFolders();
     redraw(window);
 }
 

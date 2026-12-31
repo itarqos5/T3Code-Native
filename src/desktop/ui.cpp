@@ -223,12 +223,20 @@ void palette(View& view, float width, float height) {
 
     icon(canvas, kSearch, x + 18, y + 17, 16, colors().muted);
     const SkFont input = font(14);
-    const std::string typed = fit(model.search, input, w - 70);
+    std::string typed = fit(model.search, input, w - 70);
+    if (model.addingFolder) {  // A long path shows its end, where the typing is.
+        typed = model.search;
+        while (!typed.empty() && textWidth(typed, input) > w - 70) {
+            typed.erase(0, 1);
+            while (!typed.empty() && (typed[0] & 0xC0) == 0x80) typed.erase(0, 1);
+        }
+    }
     if (model.searchAll)
         round(canvas, SkRect::MakeXYWH(x + 41, y + 15, textWidth(typed, input) + 2, 20), 3,
               faded(colors().accent, 0.45f));
     text(canvas,
          !typed.empty() ? typed
+         : model.addingFolder ? "Enter a folder path\xE2\x80\xA6"
          : model.pickingProject ? "Search projects\xE2\x80\xA6"
                                 : "Search commands, projects, and threads\xE2\x80\xA6",
          x + 42, y + 30, input, typed.empty() ? colors().muted : colors().text);
@@ -298,6 +306,23 @@ std::vector<PaletteItem> paletteItems(const Model& model) {
         if (matches(label) || (mark < 0 && matches(detail)))
             items.push_back({section, label, detail, keys, action, arg, mark});
     };
+    if (model.addingFolder) {
+        const size_t cut = model.search.find_last_of("\\/") + 1;
+        const std::string part = model.search.substr(cut);
+        const auto put = [&](const char* section, const std::string& label, const std::string& detail,
+                             Action action, int arg, int mark) {
+            items.push_back({section, label, detail, "", action, arg, mark});
+        };
+        if (part.empty() && !model.browsing.empty())
+            put("Add folder", "Add this folder", model.browsing, Action::AddHere, 0, kFolderPlus);
+        for (size_t i = 0; i < model.folders.size() && items.size() < 300; ++i)
+            if (_strnicmp(model.folders[i].c_str(), part.c_str(), part.size()) == 0)
+                put("Folders", model.folders[i], "", Action::BrowseInto, static_cast<int>(i), kFolder);
+        if (part.empty() && model.browsing.size() > 3)
+            put("Folders", "..", "Up one folder", Action::BrowseUp, 0, kFolder);
+        put("More", "Choose in Explorer\xE2\x80\xA6", "", Action::PickFolder, 0, kMonitor);
+        return items;
+    }
     if (!model.pickingProject) {
         const int current = shownProject(model);
         if (current >= 0)

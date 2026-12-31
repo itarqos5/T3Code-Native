@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <set>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -25,7 +26,7 @@ constexpr UINT_PTR kLiveTimer = 5;    // Looks for running Claude Code sessions.
 constexpr UINT_PTR kScreenTimer = 6;  // Mirrors the viewed session's terminal.
 
 enum class Kind { Accounts, Sources, Library, Imported, Messages, Models, Diagnostics, Event, Ended,
-                  Heard, Silent, Changes, Live, LiveMessages, Typed, Terminal };
+                  Heard, Silent, Changes, Live, LiveMessages, Typed, Terminal, Earlier };
 
 struct Reply {
     Kind kind;
@@ -39,6 +40,7 @@ struct Run {
     bool active = false;
     bool breakNext = false;
     bool kept = false;  // Continues an existing thread, which keeps its id.
+    bool stopped = false;
     std::string id;
     std::string key;  // source + id of its thread.
     int provider = 0;
@@ -57,6 +59,7 @@ struct State {
     bool askingLive = false;
     bool readingLive = false;
     bool readingScreen = false;
+    std::map<std::string, ULONGLONG> typedAt;  // When a queued message last went to a session.
     long long liveRead = -1;  // How long the open session's conversation was when last read.
     std::string liveOpen;     // Which one that was.
     bool keepPlace = false;  // Don't let the chat jump when it grows above the end.
@@ -97,6 +100,9 @@ bool pasteFiles(HWND window);     // False when the clipboard holds no files or 
 void dropFiles(HWND window, HDROP drop);
 void onDraftChanged(HWND window);
 void sendMessage(HWND window);
+void flushQueue(HWND window);  // Sends waiting messages that can go now.
+void typeToSession(HWND window, const std::string& session, const std::string& prompt,
+                   const std::string& tag);
 void onEscape(HWND window);
 bool onShortcut(HWND window, WPARAM key);
 void onSearchKey(HWND window, wchar_t c);

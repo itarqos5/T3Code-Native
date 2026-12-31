@@ -329,6 +329,46 @@ void sendButton(View& view, float cx, float cy, bool stopping, bool enabled) {
          faded(kWhite, enabled ? 1 : 0.6f));
 }
 
+// The messages waiting for this thread, stacked above the box. Returns the height used.
+float queuedMessages(View& view, float x, float composerTop, float width) {
+    SkCanvas& canvas = view.canvas;
+    const Model& model = view.model;
+    if (model.thread < 0 || model.newThread) return 0;
+    const std::string key = model.threads[model.thread].source + model.threads[model.thread].id;
+    std::vector<int> mine;
+    for (size_t i = 0; i < model.queued.size() && mine.size() < 4; ++i)
+        if (model.queued[i].key == key) mine.push_back(static_cast<int>(i));
+    if (mine.empty()) return 0;
+    const float height = mine.size() * 40.0f;
+    float y = composerTop - height;
+    const Live* session = liveShown(model);
+    for (const int i : mine) {
+        const Queued& queued = model.queued[i];
+        const SkRect r = SkRect::MakeXYWH(x + 14, y, width - 28, 34);
+        box(canvas, r, 10, colors().card, colors().border);
+        const std::string state = queued.sending ? "Sending" : queued.paused ? "Paused" : "Queued";
+        text(canvas, state, r.left() + 14, y + 22, font(12, true),
+             queued.paused ? colors().warning : colors().muted);
+        const float from = r.left() + 14 + textWidth("Sending", font(12, true)) + 14;
+        std::string words = splitAttachments(queued.text).first;
+        std::replace(words.begin(), words.end(), '\n', ' ');
+        text(canvas, fit(words, font(13), r.right() - 78 - from), from, y + 22, font(13),
+             colors().text);
+        // Sending now works for a terminal session, and for a paused message once nothing runs.
+        const auto button = [&](float left, Icon which, Action action) {
+            const SkRect at = SkRect::MakeXYWH(left, y + 3, 28, 28);
+            const bool hot = view.hit(at, action, queued.number);
+            if (hot) round(canvas, at, 7, view.hover(colors().raisedHover));
+            icon(canvas, which, left + 6, y + 9, 16, hot ? colors().text : colors().muted);
+        };
+        if (!queued.sending && ((session && session->canType) || (queued.paused && !model.running)))
+            button(r.right() - 64, kArrowUp, Action::QueueNow);
+        if (!queued.sending) button(r.right() - 34, kCross, Action::QueueRemove);
+        y += 40;
+    }
+    return height;
+}
+
 void composer(View& view, float x, float top, float width) {
     SkCanvas& canvas = view.canvas;
     const Model& model = view.model;
@@ -387,7 +427,9 @@ void composer(View& view, float x, float top, float width) {
     // With nothing typed, the button interrupts a working session.
     const bool interrupt = session && session->canType && session->status == "busy" &&
                            model.draft.empty() && model.attachments.empty();
-    const bool stopping = model.runningHere || interrupt;
+    // With something typed it queues instead.
+    const bool stopping =
+        interrupt || (model.runningHere && model.draft.empty() && model.attachments.empty());
     sendButton(view, r.right() - 25, middle, stopping,
                stopping || ((!model.draft.empty() || !model.attachments.empty()) &&
                             (session || (!model.running && model.enabled[provider]))));
@@ -430,7 +472,7 @@ void composer(View& view, float x, float top, float width) {
                        : model.voice == Voice::Listening ? "Listening. Click the mic to stop"
                        : model.voice == Voice::Finishing ? "Transcribing\xE2\x80\xA6"
                        : !model.enabled[provider] ? "This provider is turned off in Settings"
-                       : model.running && !model.runningHere ? "Another reply is still running"
+                       : model.running && !model.runningHere && !model.newThread ? "Queues behind the running reply"
                        : !model.newThread && !continuable(model) ? "Starts a new thread"
                                                                  : nullptr;
     if (note && picker.left() - clip.right() > textWidth(note, font(12)) + 16)
@@ -538,8 +580,9 @@ void drawMain(View& view, float width, float height) {
                                           : "Send a message to start the conversation.");
     else {
         const float shown = easeOut(motion.chat);
+        const float bottom = composerTop - 10 - queuedMessages(view, x, composerTop, column);
         view.frame.contentMax = drawChat(view, x, kHeaderHeight + 12 + (1 - shown) * 10,
-                                         composerTop - 10, column, left + chatArea + (showPanel ? (kPanelWidth + 24) * motion.panel : 0));
+                                         bottom, column, left + chatArea + (showPanel ? (kPanelWidth + 24) * motion.panel : 0));
         if (shown < 1)  // Fade in from the background.
             canvas.drawRect(SkRect::MakeLTRB(x - 10, kHeaderHeight, x + column + 10, composerTop - 10),
                             fill(faded(colors().background, 1 - shown)));
