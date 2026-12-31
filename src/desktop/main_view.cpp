@@ -187,6 +187,7 @@ void sidebar(View& view, float height) {
     canvas.restore();
     view.iconButton(10, height - 38, kGear, Action::OpenSettings);
     view.iconButton(46, height - 38, colors().dark ? kSun : kMoon, Action::ToggleTheme);
+    view.iconButton(sidebarWidth - 110, height - 38, kChart, Action::OpenUsage, model.hub == Hub::Usage);
     view.iconButton(sidebarWidth - 74, height - 38, kPullRequest, Action::OpenPulls, model.hub == Hub::Pulls);
     view.iconButton(sidebarWidth - 38, height - 38, kIssue, Action::OpenIssues, model.hub == Hub::Issues);
 }
@@ -198,6 +199,10 @@ void header(View& view, float left, float width) {
     if (!model.sidebarOpen) {
         view.iconButton(left + 10, 12, kSidebarToggle, Action::ToggleSidebar);
         x = left + 52;
+    }
+    if (model.hub == Hub::Usage) {
+        usageHeader(view, x, width - 3 * kCaptionButtonWidth);
+        return;
     }
     if (model.hub != Hub::None) {
         text(canvas, model.hub == Hub::Pulls ? "Pull requests" : "Issues", x, 31, font(14, true), colors().text);
@@ -547,6 +552,10 @@ void drawMain(View& view, float width, float height) {
         drawPane(view, SkRect::MakeLTRB(width - paneWidth, kHeaderHeight, width, height));
         if (covered) return;
         width -= paneWidth;
+    }
+    if (model.hub == Hub::Usage) {
+        drawUsage(view, left, width, height);
+        return;
     }
     if (model.hub != Hub::None) {
         drawHub(view, left, width, height);

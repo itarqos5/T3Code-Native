@@ -59,7 +59,7 @@ enum Icon {
     kChat, kKeyboard, kThreads, kBranches, kArchive, kPulse, kInfo, kCompose, kArrowUp, kStop,
     kChevronDown,
     kPaperclip, kMic, kShield, kFilter, kMonitor, kDiff, kRestore,
-    kGlobe, kPullRequest, kIssue, kRefresh, kArrowLeft, kArrowRight, kExternal, kMinus,
+    kGlobe, kPullRequest, kIssue, kRefresh, kArrowLeft, kArrowRight, kExternal, kMinus, kChart,
 };
 void icon(SkCanvas& canvas, Icon which, float x, float y, float size, SkColor color);
 SkColor tokenColor(Token token);  // For highlighted code.
@@ -108,6 +108,8 @@ void drawTerminal(View& view, const SkRect& area);
 // One character, from another font when the code font lacks it.
 void glyph(SkCanvas& canvas, char32_t ch, float x, float baseline, float size, SkColor color);
 void drawHub(View& view, float left, float width, float height);
+void drawUsage(View& view, float left, float width, float height);
+void usageHeader(View& view, float x, float end);
 void drawConnect(View& view, float left, float width, float height);
 void drawRequest(View& view, float width, float height);  // A PC is asking to come in.
 

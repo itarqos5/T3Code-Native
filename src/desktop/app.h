@@ -29,7 +29,7 @@ constexpr UINT_PTR kTerminalTimer = 8;
 constexpr UINT_PTR kConnectTimer = 7;  // Watches T3 Connect while it is on.
 
 enum class Kind { Accounts, Sources, Library, Imported, Messages, Models, Diagnostics, Event, Ended,
-                  Heard, Silent, Changes, Git, GitDone, Hub, HubDone, Live, LiveMessages, Typed, Terminal, Earlier, Connect, Asked };
+                  Heard, Silent, Changes, Git, GitDone, Hub, HubDone, Usage, UsageLimits, Live, LiveMessages, Typed, Terminal, Earlier, Connect, Asked };
 
 struct Reply {
     Kind kind;
@@ -126,6 +126,9 @@ void terminalDrag(HWND window, float x, float y, bool start);
 void terminalRightClick(HWND window);
 
 // hub.cpp
+// usage_panel.cpp
+void usageAction(HWND window, ui::Action action, int arg);
+void onUsageReply(HWND window, const Reply& reply);
 void hubAction(HWND window, ui::Action action, int arg);
 void onHubReply(HWND window, const Reply& reply);
 

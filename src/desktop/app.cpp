@@ -125,7 +125,7 @@ std::vector<Number> numbers() {
     return {{"accent", &m.accent, ui::kThemes - 1}, {"uiScale", &m.uiScale, 3},
             {"textSize", &m.textSize, 3}, {"sendKey", &m.sendKey, 1},
             {"provider", &m.provider, ui::kProviderCount - 1}, {"access", &m.access, 2},
-            {"sidebarWidth", &m.sidebarWidth, 480}};
+            {"sidebarWidth", &m.sidebarWidth, 480}, {"usageAllowed", &m.usageAllowed, 15}};
 }
 
 void saveSettings() {
@@ -869,6 +869,10 @@ void pickMenu(HWND window, ui::Menu menu, int index) {
     const auto setModel = [&](int which) { model.chosenModel[which] = model.models[which][index].id; };
     switch (menu) {
         case ui::Menu::Provider: model.provider = index; break;
+        case ui::Menu::UsageProvider:
+            model.usage.filter = index;
+            model.pageScroll = 0;
+            break;
         case ui::Menu::Model:
             if (index < list.split) {
                 setModel(provider);
@@ -1183,6 +1187,16 @@ void act(HWND window, Action action, int arg) {
         case Action::HubRefresh:
         case Action::HubOpen:
         case Action::HubCheckout: hubAction(window, action, arg); break;
+        case Action::OpenUsage:
+        case Action::UsageTab:
+        case Action::UsageRange:
+        case Action::UsageRefresh:
+        case Action::UsageClose:
+        case Action::UsageSwitch:
+        case Action::UsageAllow:
+            usageAction(window, action, arg);
+            if (action == Action::UsageAllow) saveSettings();
+            break;
         case Action::ToggleDiff:
         case Action::ClosePane:
         case Action::GitRefresh:
@@ -1718,6 +1732,8 @@ void onReply(HWND window, const Reply& reply) {
             break;
         case Kind::Hub:
         case Kind::HubDone: onHubReply(window, reply); break;
+        case Kind::Usage:
+        case Kind::UsageLimits: onUsageReply(window, reply); break;
         case Kind::Git:
         case Kind::GitDone:
             onGitReply(reply);
@@ -1788,6 +1804,7 @@ void onEscape(HWND window) {
     else if (!state.dictation.id.empty()) run(window, Action::Voice, 0);
     else if (state.model.menu != ui::Menu::None) run(window, Action::CloseMenu, 0);
     else if (state.model.screen == Screen::Settings) run(window, Action::CloseSettings, 0);
+    else if (state.model.hub == ui::Hub::Usage) run(window, Action::UsageClose, 0);
     else if (viewingRun() && !state.model.pageShown()) run(window, Action::Stop, 0);
     else SetFocus(window);
 }

@@ -385,6 +385,15 @@ MenuList menuList(const Model& model, Menu menu) {
             for (int p = 0; p < kProviderCount; ++p) list.logos.push_back(p);
             list.current = model.provider;
             break;
+        case Menu::UsageProvider:
+            list.labels.push_back("All providers");
+            list.logos.push_back(-1);
+            for (int p = 0; p < kProviderCount; ++p) {
+                list.labels.push_back(kProviderNames[p]);
+                list.logos.push_back(p);
+            }
+            list.current = model.usage.filter;
+            break;
         case Menu::Model: {
             // The provider's own models, then, for a new thread, the other providers.
             int current = 0;

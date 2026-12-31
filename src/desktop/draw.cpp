@@ -107,6 +107,7 @@ constexpr const char* kIconData[] = {
     "M5 12H19M13 6L19 12L13 18",
     "M14 4H20V10M20 4L11 13M18 14V19A1 1 0 0 1 17 20H5A1 1 0 0 1 4 19V7A1 1 0 0 1 5 6H10",
     "M5 12H19",
+    "M4 4V20H20M9 16V11M13.5 16V7M18 16V13",
 };
 
 }  // namespace

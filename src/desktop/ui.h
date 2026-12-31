@@ -101,7 +101,7 @@ enum class Menu {
     None = -1,
     Provider, Model, Effort, Access,  // Also used by Settings for new threads.
     SendKey, UiScale, TextSize, ClaudeModel, ClaudeEffort, CodexModel, CodexEffort, Branch,
-    OpenCodeModel, AntigravityModel,
+    OpenCodeModel, AntigravityModel, UsageProvider,
 };
 
 // The text boxes drawn by the app itself. The message box is a real Windows one instead.
@@ -146,7 +146,7 @@ struct TermPoint {
 };
 
 // The pull request and issue pages, shown in place of the chat.
-enum class Hub { None, Pulls, Issues };
+enum class Hub { None, Pulls, Issues, Usage };
 
 struct HubItem {
     std::string repo, path, title, author, updated, url, state, branch;
@@ -160,6 +160,37 @@ struct HubData {
     bool loading = false, loaded = false;
     int repos = 0;
     std::string error, message;
+};
+
+// The usage page. A day is written 20261231.
+struct UsageRow {
+    int day = 0, provider = 0;
+    std::string model;
+    long long requests = 0, input = 0, cacheRead = 0, cacheWrite = 0, output = 0;
+    double cost = 0;  // In dollars, at API list prices.
+    bool priced = true;
+};
+struct UsageWindow {
+    std::string name;
+    double used = 0;  // Out of 100.
+    std::string resets;  // As the tool words it, or empty when resetsAt is known.
+    long long resetsAt = 0;  // Milliseconds since 1970.
+};
+struct UsageLimit {
+    int provider = 0;
+    std::string note;
+    std::vector<UsageWindow> windows;
+};
+struct UsageData {
+    std::vector<UsageRow> rows;
+    std::vector<UsageLimit> limits;
+    int tab = 0;     // Cost, tokens, limits.
+    int range = 2;   // Today, 7 days, 30 days, all time.
+    int filter = 0;  // 0 for every provider, else the provider plus one.
+    bool loading = false, loaded = false, limitsLoading = false, limitsLoaded = false;
+    std::string error, asOf;
+    int today = 0;
+    int choosing = 15;  // The switches on the question, before it is answered.
 };
 
 enum class Screen { Accounts, Import, Main, Settings };
@@ -213,6 +244,8 @@ struct Model {
     Screen screen = Screen::Accounts;
     Hub hub = Hub::None;
     HubData hubData;
+    UsageData usage;
+    int usageAllowed = -1;  // Which agents the usage page may read, a bit each; -1 until asked.
     bool pageShown() const { return connect || hub != Hub::None; }  // In place of the chat.
     Pane pane = Pane::None;
     BrowserState browser;
@@ -337,6 +370,7 @@ enum class Action {
     ToggleBrowser, WebBack, WebForward, WebReload, WebExternal,
     ToggleTerminal, TerminalRestart, TerminalClose,
     OpenPulls, OpenIssues, HubState, HubRefresh, HubOpen, HubCheckout,
+    OpenUsage, UsageTab, UsageRange, UsageRefresh, UsageClose, UsageSwitch, UsageAllow,
     FocusField, ToggleDiff, ClosePane, GitRefresh, GitOpenFile, GitStage, GitCommit, GitPull, GitPush,
 };
 
