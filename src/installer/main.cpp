@@ -1,0 +1,212 @@
+// The installer's window. For now it only shows what installing will look like: nothing is
+// copied, written or registered.
+
+#include <windows.h>
+#include <windowsx.h>
+#include <dwmapi.h>
+
+#include <algorithm>
+#include <string>
+
+#include "draw.h"
+#include "include/core/SkSurface.h"
+
+namespace {
+
+using ui::colors;
+
+constexpr int kWidth = 720, kHeight = 480;  // Before display scaling.
+
+enum class Screen { Welcome };
+enum Press { kCloseWindow, kMinimizeWindow, kInstall, kCustomize };
+
+struct Setup {
+    Screen screen = Screen::Welcome;
+    ui::Model model;  // Only its hover fade is used.
+    ui::Frame frame;
+    int hovered = -1;
+    float scale = 1;
+    HICON icon = nullptr;
+} setup;
+
+// A button whose press is told apart by its number.
+void button(ui::View& view, const SkRect& r, const std::string& label, Press press,
+            bool primary = false) {
+    view.button(r, label, ui::Action::Continue, press, primary);
+}
+
+void windowButton(ui::View& view, float left, ui::Icon which, Press press) {
+    const SkRect r = SkRect::MakeXYWH(left, 8, 34, 30);
+    const bool hot = view.hit(r, ui::Action::Continue, press);
+    if (hot) ui::round(view.canvas, r, 7, press == kCloseWindow ? 0xFFC42B1C : colors().raisedHover);
+    if (which == ui::kStop)
+        view.canvas.drawLine(r.centerX() - 5, r.centerY(), r.centerX() + 5, r.centerY(),
+                             ui::stroke(colors().muted));
+    else
+        ui::icon(view.canvas, which, r.centerX() - 7, r.centerY() - 7, 14,
+                 hot ? ui::kWhite : colors().muted);
+}
+
+void welcome(ui::View& view) {
+    SkCanvas& canvas = view.canvas;
+    const float middle = kWidth / 2.0f;
+    ui::centered(canvas, "T3 Code Native", middle, 232, ui::font(30, true), colors().text);
+    ui::centered(canvas, "A small, fast home for Claude Code and Codex.", middle, 262, ui::font(14.5f),
+                 colors().muted);
+    button(view, SkRect::MakeXYWH(middle - 120, 306, 240, 42), "Install", kInstall, true);
+    button(view, SkRect::MakeXYWH(middle - 120, 358, 240, 36), "Customize", kCustomize);
+}
+
+void draw(SkCanvas& canvas) {
+    setup.frame = {};
+    ui::View view{canvas, setup.frame, setup.model, setup.hovered, -1};
+    canvas.clear(colors().background);
+    ui::box(canvas, SkRect::MakeWH(kWidth, kHeight).makeInset(0.5f, 0.5f), 0, colors().background,
+            colors().border);
+    welcome(view);
+    ui::centered(canvas, "Preview \xC2\xB7 nothing is installed yet", kWidth / 2.0f, kHeight - 20,
+                 ui::font(12), colors().dim);
+    windowButton(view, kWidth - 82, ui::kStop, kMinimizeWindow);  // Drawn as a dash.
+    windowButton(view, kWidth - 44, ui::kCross, kCloseWindow);
+}
+
+void render(HWND window, HDC screen) {
+    RECT client{};
+    GetClientRect(window, &client);
+    const int width = client.right, height = client.bottom;
+
+    BITMAPINFO info{};
+    info.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB};
+    void* pixels = nullptr;
+    const HDC memory = CreateCompatibleDC(screen);
+    const HBITMAP bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+    if (bitmap) {
+        const HGDIOBJ previous = SelectObject(memory, bitmap);
+        if (auto surface = SkSurfaces::WrapPixels(SkImageInfo::MakeN32Premul(width, height), pixels,
+                                                  static_cast<size_t>(width) * 4)) {
+            surface->getCanvas()->scale(setup.scale, setup.scale);
+            draw(*surface->getCanvas());
+        }
+        if (setup.screen == Screen::Welcome) {  // The app's icon, above its name.
+            const int size = static_cast<int>(96 * setup.scale);
+            DrawIconEx(memory, (width - size) / 2, static_cast<int>(84 * setup.scale), setup.icon,
+                       size, size, 0, nullptr, DI_NORMAL);
+        }
+        BitBlt(screen, 0, 0, width, height, memory, 0, 0, SRCCOPY);
+        SelectObject(memory, previous);
+        DeleteObject(bitmap);
+    }
+    DeleteDC(memory);
+}
+
+void paint(HWND window) {
+    PAINTSTRUCT ps;
+    render(window, BeginPaint(window, &ps));
+    EndPaint(window, &ps);
+}
+
+// The button at a point in window pixels, or -1.
+int hitAt(LPARAM position) {
+    const float x = GET_X_LPARAM(position) / setup.scale, y = GET_Y_LPARAM(position) / setup.scale;
+    for (int i = static_cast<int>(setup.frame.hits.size()) - 1; i >= 0; --i)
+        if (setup.frame.hits[i].enabled && setup.frame.hits[i].bounds.contains(x, y)) return i;
+    return -1;
+}
+
+void press(HWND window, int which) {
+    if (which == kCloseWindow) DestroyWindow(window);
+    else if (which == kMinimizeWindow) ShowWindow(window, SW_MINIMIZE);
+    InvalidateRect(window, nullptr, FALSE);
+}
+
+LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+    switch (message) {
+        case WM_PAINT:
+            paint(window);
+            return 0;
+        case WM_PRINTCLIENT:  // Screenshots.
+            render(window, reinterpret_cast<HDC>(wparam));
+            return 0;
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_NCHITTEST: {  // Anywhere that isn't a button drags the window.
+            POINT at{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+            ScreenToClient(window, &at);
+            return hitAt(MAKELPARAM(at.x, at.y)) >= 0 ? HTCLIENT : HTCAPTION;
+        }
+        case WM_MOUSEMOVE: {
+            const int hovered = hitAt(lparam);
+            if (hovered != setup.hovered) {
+                setup.hovered = hovered;
+                InvalidateRect(window, nullptr, FALSE);
+            }
+            TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, 0};
+            TrackMouseEvent(&track);
+            return 0;
+        }
+        case WM_MOUSELEAVE:
+            setup.hovered = -1;
+            InvalidateRect(window, nullptr, FALSE);
+            return 0;
+        case WM_SETCURSOR:
+            if (LOWORD(lparam) == HTCLIENT) {
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                return TRUE;
+            }
+            break;
+        case WM_LBUTTONUP: {
+            const int index = hitAt(lparam);
+            if (index >= 0) press(window, setup.frame.hits[index].arg);
+            return 0;
+        }
+        case WM_KEYDOWN:
+            if (wparam == VK_ESCAPE) DestroyWindow(window);
+            return 0;
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(window, message, wparam, lparam);
+}
+
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    setup.scale = GetDpiForSystem() / 96.0f;
+    setup.model.motion.hover = 1;
+    setup.icon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                               static_cast<int>(96 * setup.scale),
+                                               static_cast<int>(96 * setup.scale), 0));
+
+    WNDCLASSEXW wc{sizeof(wc)};
+    wc.style = CS_DROPSHADOW;
+    wc.lpfnWndProc = procedure;
+    wc.hInstance = instance;
+    wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
+    wc.lpszClassName = L"T3Setup";
+    RegisterClassExW(&wc);
+
+    const int width = static_cast<int>(kWidth * setup.scale);
+    const int height = static_cast<int>(kHeight * setup.scale);
+    RECT desktop{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &desktop, 0);
+    const bool offScreen = GetEnvironmentVariableW(L"T3N_OFFSCREEN", nullptr, 0) != 0;  // Tests.
+    const HWND window = CreateWindowExW(
+        offScreen ? WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE : 0, wc.lpszClassName,
+        L"T3 Code Native Setup", WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
+        offScreen ? -20000 : (desktop.left + desktop.right - width) / 2,
+        offScreen ? 0 : (desktop.top + desktop.bottom - height) / 2, width, height, nullptr, nullptr,
+        instance, nullptr);
+    if (!window) return 1;
+    const DWM_WINDOW_CORNER_PREFERENCE round = DWMWCP_ROUND;  // Windows 11; 10 ignores it.
+    DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &round, sizeof(round));
+    ShowWindow(window, offScreen ? SW_SHOWNOACTIVATE : show);
+
+    MSG message;
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    return 0;
+}
