@@ -78,7 +78,7 @@ func describe(s *ipnstate.Status, proxy int) state {
 		}
 	}
 	for _, p := range s.Peer {
-		if len(p.TailscaleIPs) == 0 {
+		if len(p.TailscaleIPs) == 0 || p.Expired { // Expired: signed out or left.
 			continue
 		}
 		out.Peers = append(out.Peers, peer{
@@ -167,7 +167,7 @@ func serveInbound(listener net.Listener, token, target string, who whoIs) {
 }
 
 // run keeps this PC on the tailnet until ctx ends, reporting each change.
-func run(ctx context.Context, server *tsnet.Server, token, target string, report func(state)) error {
+func run(ctx context.Context, server *tsnet.Server, token, target string, leave <-chan struct{}, report func(state)) error {
 	if err := server.Start(); err != nil {
 		return err
 	}
@@ -215,6 +215,11 @@ func run(ctx context.Context, server *tsnet.Server, token, target string, report
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-leave:
+			// Takes this PC off the account, so it doesn't linger there.
+			out, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			return client.Logout(out)
 		case <-tick.C:
 		}
 	}
@@ -250,9 +255,20 @@ func main() {
 		fail("t3net is started by T3 Code Native")
 	}
 	ctx, stop := context.WithCancel(context.Background())
+	// After the token, the only words are "logout". The end of input means leave and exit.
+	leave := make(chan struct{}, 1)
 	go func() {
-		io.Copy(io.Discard, input)
-		stop()
+		for {
+			line, err := input.ReadString('\n')
+			if strings.TrimSpace(line) == "logout" {
+				leave <- struct{}{}
+				return
+			}
+			if err != nil {
+				stop()
+				return
+			}
+		}
 	}()
 
 	envknob.SetNoLogsNoSupport() // Nothing is sent to Tailscale's log server.
@@ -263,7 +279,7 @@ func main() {
 		UserLogf: func(string, ...any) {}, // The sign-in address arrives as state instead.
 	}
 	report(state{State: "starting", Peers: []peer{}})
-	if err := run(ctx, server, token, *target, report); err != nil {
+	if err := run(ctx, server, token, *target, leave, report); err != nil {
 		fail(err.Error())
 	}
 }

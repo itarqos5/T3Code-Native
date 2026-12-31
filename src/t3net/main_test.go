@@ -60,7 +60,7 @@ func TestTwoPCs(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			if err := run(ctx, server, token, target, func(s state) { changes <- s }); err != nil {
+			if err := run(ctx, server, token, target, nil, func(s state) { changes <- s }); err != nil {
 				t.Log(err)
 			}
 		}()
@@ -156,7 +156,7 @@ func TestNeedsLogin(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		run(ctx, server, "aaaaaaaaaaaaaaaaaaaa", "", func(s state) { changes <- s })
+		run(ctx, server, "aaaaaaaaaaaaaaaaaaaa", "", nil, func(s state) { changes <- s })
 	}()
 	defer func() { stop(); <-done }()
 	for {
@@ -168,5 +168,42 @@ func TestNeedsLogin(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("no sign-in address")
 		}
+	}
+}
+
+// Signing out takes the PC off the account and ends the helper's work.
+func TestSignOut(t *testing.T) {
+	netns.SetEnabled(false)
+	control := &testcontrol.Server{DERPMap: integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1"), Logf: logger.Discard}
+	control.HTTPTestServer = httptest.NewServer(control)
+	defer control.HTTPTestServer.Close()
+
+	ctx, stop := context.WithTimeout(context.Background(), 60*time.Second)
+	defer stop()
+	changes := make(chan state, 100)
+	leave := make(chan struct{}, 1)
+	server := &tsnet.Server{
+		Dir: t.TempDir(), Hostname: "pc", ControlURL: control.HTTPTestServer.URL,
+		Logf: logger.Discard, UserLogf: logger.Discard,
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, server, "aaaaaaaaaaaaaaaaaaaa", "", leave, func(s state) { changes <- s })
+	}()
+	for s := (state{}); s.State != "running"; {
+		select {
+		case s = <-changes:
+		case <-ctx.Done():
+			t.Fatal("never signed in")
+		}
+	}
+	leave <- struct{}{}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("never left")
 	}
 }
