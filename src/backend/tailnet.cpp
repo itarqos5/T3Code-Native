@@ -27,6 +27,8 @@ process::Child child;
 std::thread reader;
 std::string latest;  // t3net's last line, or empty when off.
 std::string problem;
+bool leaving = false;  // Signing out.
+std::mutex changing;   // One switch or sign-out at a time. Taken before lock.
 int proxy = 0;  // t3net's port for reaching out.
 
 // Who may come in. Tailscale vouches for the address and the login; the name is only shown.
@@ -310,6 +312,7 @@ namespace {
 
 // What t3net last said, or why there is nothing to say. Call with the lock held.
 std::string report() {
+    if (leaving) return "{\"state\":\"starting\",\"peers\":[]}";
     if (!problem.empty()) {
         json::Value out = json::Value::object();
         out.set("state", "error").set("error", problem);
@@ -343,7 +346,35 @@ std::string statusJson() {
     return json::dump(out);
 }
 
+void signOut() {
+    const std::lock_guard one(changing);
+    HANDLE helper = nullptr;
+    {
+        const std::lock_guard guard(lock);
+        leaving = true;
+        constexpr char kWord[] = "logout\n";
+        DWORD written = 0;
+        if (child.input && WriteFile(child.input, kWord, sizeof(kWord) - 1, &written, nullptr))
+            helper = child.process;
+    }
+    if (helper) WaitForSingleObject(helper, 10000);  // It exits once Tailscale knows.
+    stop();
+    std::error_code error;
+    fs::remove_all(dataFolder() / "tailscale", error);
+    {
+        const std::lock_guard guard(lock);
+        requests.clear();
+        denied.clear();
+        allowed.clear();
+        save(true);
+    }
+    start();
+    const std::lock_guard guard(lock);
+    leaving = false;
+}
+
 void turn(bool on) {
+    const std::lock_guard one(changing);
     if (on) start();
     else stop();
     const std::lock_guard guard(lock);

@@ -15,6 +15,8 @@ namespace tailnet {
 // The T3 Connect switch, remembered. resume() turns on again what was on last time.
 void turn(bool on);
 void resume();
+// Takes this PC off the Tailscale account, forgets who was let in and asks to sign in again.
+void signOut();
 // What t3net last reported ("state": off, starting, needs-login, running or error), with the
 // PCs asking to come in ("requests") and the ones let in ("allowed").
 std::string statusJson();

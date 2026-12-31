@@ -110,6 +110,10 @@ void route(SOCKET client, const std::string& request) {
         tailnet::turn(line.ends_with("on HTTP/1.1"));
         return respond(client, "200 OK", tailnet::statusJson());
     }
+    if (line == "POST /connect/logout HTTP/1.1") {
+        tailnet::signOut();
+        return respond(client, "200 OK", tailnet::statusJson());
+    }
     if (line.starts_with("POST /connect/")) {
         const std::string address =
             json::parse(request.substr(request.find("\r\n\r\n") + 4))["address"].str();
