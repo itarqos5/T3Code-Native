@@ -220,7 +220,9 @@ bool render(HWND window, HDC screen, bool printing) {
                          SkSamplingOptions(), &paint);
         canvas.restore();
     }
-    if (model.snow) snow::compose(static_cast<uint32_t*>(win.pixels), win.width, win.height, scale);
+    if (model.snow)
+        snow::compose(static_cast<uint32_t*>(win.pixels), win.width, win.height, scale,
+                      ui::colors().christmas);
     else snow::forget();
     if (!printing) placeEditor(scale);
     return true;

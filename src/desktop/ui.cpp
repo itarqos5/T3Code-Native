@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include "draw.h"
+#include "snow.h"
 #include "include/core/SkPath.h"
 
 namespace ui {
@@ -182,16 +183,18 @@ void popup(View& view, float width, float height) {
     }
 }
 
-// A string of fairy lights along the top edge.
+// A string of fairy lights along the top edge. When it snows, they twinkle too (see snow.cpp).
 void lights(SkCanvas& canvas, float width) {
-    constexpr SkColor kBulbs[] = {0xFFEF4444, 0xFFF5C451, 0xFF22C55E, 0xFF38BDF8};
     int i = 0;
-    for (float x = 6; x < width; x += 34, ++i) {
-        const SkPath wire = SkPath().moveTo(x, 0).quadTo(x + 17, 9, x + 34, 0);
-        canvas.drawPath(wire, stroke(colors().dim, 1));
-        const SkColor bulb = kBulbs[i % 4];
-        canvas.drawCircle(x + 17, 7.5f, 5, fill(SkColorSetA(bulb, 0x38)));
-        canvas.drawCircle(x + 17, 7.5f, 2.6f, fill(bulb));
+    for (float x = snow::kFirstBulb - snow::kBulbGap / 2; x < width; x += snow::kBulbGap, ++i) {
+        const float middle = x + snow::kBulbGap / 2;
+        const SkPath wire = SkPath().moveTo(x, 0).quadTo(middle, 8, x + snow::kBulbGap, 0);
+        canvas.drawPath(wire, stroke(colors().dark ? 0xFF5C7A96 : 0xFF33503F, 1.2f));
+        const SkColor bulb = snow::kBulbs[i % 4];
+        canvas.drawCircle(middle, snow::kBulbY, 7.5f, fill(SkColorSetA(bulb, 0x26)));
+        round(canvas, SkRect::MakeXYWH(middle - 2.2f, 3.2f, 4.4f, 3), 1, 0xFF3D4F45);
+        canvas.drawOval(SkRect::MakeXYWH(middle - 3, 5.5f, 6, 8), fill(bulb));
+        canvas.drawCircle(middle - 1, 8, 1, fill(0xB0FFFFFF));
     }
 }
 
