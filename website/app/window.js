@@ -36,9 +36,6 @@ export default function AppWindow() {
           </div>
         </div>
       </div>
-      <div className="tile claude">Claude Code</div>
-      <div className="tile codex">Codex</div>
-      <div className="tile memory"><b>≈ 50 MB</b> idle</div>
     </div>
   );
 }

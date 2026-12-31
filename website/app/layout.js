@@ -1,6 +1,5 @@
 import { Bricolage_Grotesque, Figtree, JetBrains_Mono } from 'next/font/google';
 import Link from 'next/link';
-import Sky from './sky';
 import './globals.css';
 
 const display = Bricolage_Grotesque({ subsets: ['latin'], variable: '--display' });
@@ -16,7 +15,6 @@ export default function Layout({ children }) {
   return (
     <html lang="en" className={`${display.variable} ${body.variable} ${mono.variable}`}>
       <body>
-        <Sky />
         <header className="bar">
           <Link href="/" className="name">T3 Code <em>Native</em></Link>
           <span className="unofficial">Unofficial · not affiliated with T3 Tools</span>
