@@ -4,8 +4,8 @@
 
 # T3 Code Native (T3++)
 
-**Claude Code and Codex in a native Windows app.**<br>
-C++ and Skia. No Electron, no browser, no Node.js inside.
+**Claude Code, Codex, OpenCode and Antigravity in a native Windows app.**<br>
+C++ and Skia. No Electron, no Node.js inside.
 
 [Website](https://t3native.vercel.app) · [Build it](#build-and-run) · [T3 Connect](#t3-connect-in-progress) · [How it fits together](#how-it-fits-together)
 
@@ -14,7 +14,7 @@ C++ and Skia. No Electron, no browser, no Node.js inside.
 </div>
 
 > [!NOTE]
-> A personal project, **not affiliated with T3 Code or its authors**. It is a native take on [T3 Code](https://github.com/pingdotgg/t3code), for **Windows 10 and 11**, in **English**, with **Claude Code** and **Codex**.
+> A personal project, **not affiliated with T3 Code or its authors**. It is a native take on [T3 Code](https://github.com/pingdotgg/t3code), for **Windows 10 and 11**, in **English**, with **Claude Code**, **Codex**, **OpenCode** and **Antigravity**.
 
 ## Why
 
@@ -26,7 +26,7 @@ The aim is the look and feel of T3 Code in something small and quick: one `T3Nat
 | The backend | ≈ 12 MB |
 | T3 Connect, only while on | ≈ 8 MB |
 
-Measured on one PC. Claude Code and Codex are programs of their own and use their own memory on top.
+Measured on one PC. The agents are programs of their own and use their own memory on top. So does the built-in browser while it is open: it runs on Edge's WebView2, which took about 110 MB with one plain page. Closing it gives that back.
 
 ## What it does
 
@@ -35,12 +35,16 @@ Measured on one PC. Claude Code and Codex are programs of their own and use thei
 | **Chat** | Streaming replies in any project folder, with model, effort and access settings, follow-ups and a message queue |
 | **Running sessions** | Claude Code open in a terminal shows up: read along, send it messages, answer its permission prompts, stop it |
 | **Your history** | Conversations from Claude Code, Codex, T3 Code, OpenCode and Kilo, listed by project |
+| **Diffs and Git** | Changed files with colored diffs; stage, commit, pull, push, switch or make branches |
+| **Terminal** | A real PowerShell in the project folder, under the chat (Ctrl+J) |
+| **Browser** | A preview beside the chat; links in replies open in it, Ctrl+click for your own browser |
+| **Pull requests and issues** | The ones on GitHub for your projects, and check out a pull request. Needs the [GitHub CLI](https://cli.github.com) |
 | **Attachments** | Images and files by paperclip, Ctrl+V or drag and drop |
-| **Reading** | Markdown, tables, code blocks with copy buttons, folded steps, text selection, middle-click scrolling |
+| **Reading** | Markdown, tables, highlighted code with copy buttons, clickable links, folded steps, text selection, middle-click scrolling |
 | **Speed** | Long chats show the newest messages first and load the rest behind them |
 | **Extras** | Command palette, resizable sidebar, voice input, themes |
 
-Not there yet: a diff viewer, a built-in terminal, pull requests and issues, usage pages, syntax highlighting and clickable links.
+Not there yet: usage pages, and importing Antigravity's older chats. Voice input works with Claude only.
 
 ## Make it yours
 
@@ -67,7 +71,8 @@ Turn it on from the **T3 Connect** page and sign in with Tailscale (by way of [t
 ## Requirements
 
 - Windows 10 or 11, 64-bit
-- [Claude Code](https://docs.claude.com/en/docs/claude-code) and/or [Codex CLI](https://github.com/openai/codex), installed and signed in
+- At least one of [Claude Code](https://docs.claude.com/en/docs/claude-code), [Codex CLI](https://github.com/openai/codex), [OpenCode](https://opencode.ai) or [Antigravity CLI](https://antigravity.google) (`agy`), installed and signed in
+- For the built-in browser, the WebView2 runtime (part of Windows 11 and of an up-to-date Windows 10)
 
 To build it you also need:
 
@@ -112,6 +117,7 @@ Setting `T3N_SETUP_TEST` to a folder keeps a test install's files, shortcuts and
 | --- | --- |
 | Ctrl+K | Command palette |
 | Ctrl+B | Show or hide the sidebar |
+| Ctrl+J | Show or hide the terminal |
 | Ctrl+, | Settings |
 | Ctrl+Shift+L | Light or dark |
 | Ctrl+A | Select the message, or the whole chat |
@@ -122,7 +128,7 @@ Setting `T3N_SETUP_TEST` to a folder keeps a test install's files, shortcuts and
 ```mermaid
 flowchart LR
     W["T3Native.exe<br>the window"] -- "127.0.0.1:3091" --> B["T3Native.exe --backend"]
-    B --> A["Claude Code and Codex"]
+    B --> A["Claude Code, Codex,<br>OpenCode, Antigravity"]
     B -. "while T3 Connect is on" .-> N["t3net<br>Tailscale"]
     N <--> P["Your other PCs"]
 ```
