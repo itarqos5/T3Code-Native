@@ -62,7 +62,9 @@ Setting `T3N_SETUP_TEST` to a folder keeps a test install's files, shortcuts and
 
 ## T3 Connect (in progress)
 
-`src/t3net` puts the app on your Tailscale network using Tailscale's `tsnet` library, so there is nothing else to install. It is carried inside `T3Native.exe` and only runs when T3 Connect is turned on, which has no button yet. Other PCs can only ask who this one is, on a listener separate from the app's own port. Tailscale's log upload is off.
+Turn it on from the **T3 Connect** page and sign in with Tailscale. Your other PCs running T3 Code Native appear there; press **Connect** on one and **Allow** on the other. Allowed PCs are listed with a **Remove** button. Seeing each other's chats is not built yet.
+
+`src/t3net` puts the app on your Tailscale network using Tailscale's `tsnet` library, so there is nothing else to install. It is carried inside `T3Native.exe` and only runs while T3 Connect is on. Other PCs are answered on a listener separate from the app's own port. Tailscale's log upload is off.
 
 `go test` in `src/t3net` runs two nodes on a private test network and needs no account.
 
