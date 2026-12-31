@@ -6,9 +6,12 @@
 #include <dwmapi.h>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 #include "draw.h"
+#include "include/core/SkBlurTypes.h"
+#include "include/core/SkMaskFilter.h"
 #include "include/core/SkSurface.h"
 #include "include/effects/SkGradientShader.h"
 
@@ -135,23 +138,66 @@ void done(ui::View& view) {
     button(view, SkRect::MakeXYWH(middle - 120, 346, 240, 42), "Finish", kFinish, true);
 }
 
-// The colors of the sky behind the app's sidebar title, washed over the whole window.
-void sky(SkCanvas& canvas) {
-    const SkRect r = SkRect::MakeWH(kWidth, kHeight);
-    const auto glow = [&](float x, float y, float radius, SkColor color) {
-        const SkColor stops[] = {color, color & 0x00FFFFFF};
-        SkPaint paint;
-        paint.setShader(SkGradientShader::MakeRadial({x, y}, radius, stops, nullptr, 2,
-                                                     SkTileMode::kClamp));
-        paint.setDither(true);  // Wide, faint gradients band without it.
-        canvas.drawRect(r, paint);
+// The app icon's twilight, full size: an aurora over layers of soft cloud, slowly drifting.
+void backdrop(SkCanvas& canvas) {
+    const float t = static_cast<float>(GetTickCount64() % 3600000) / 1000;
+    const SkRect all = SkRect::MakeWH(kWidth, kHeight);
+
+    // Night at the top, warming to indigo low down.
+    const SkPoint ends[] = {{0, 0}, {0, kHeight}};
+    const SkColor night[] = {0xFF05060F, 0xFF0A0C22, 0xFF17123A};
+    SkPaint sky;
+    sky.setShader(SkGradientShader::MakeLinear(ends, night, nullptr, 3, SkTileMode::kClamp));
+    sky.setDither(true);
+    canvas.drawRect(all, sky);
+
+    // Aurora ribbons: wide strokes, blurred until they are only light.
+    const auto ribbon = [&](float y, float swing, float phase, float wide, SkColor from, SkColor to) {
+        SkPath path;
+        const float a = std::sin(t * 0.21f + phase) * swing, c = std::cos(t * 0.17f + phase) * swing;
+        path.moveTo(-60, y + c);
+        path.cubicTo(180, y - 110 + a, 420, y + 90 - c, kWidth + 60, y - 70 + a);
+        const SkPoint across[] = {{0, 0}, {kWidth, 0}};
+        const SkColor colorsOf[] = {from, to};
+        SkPaint paint = ui::stroke(ui::kWhite, wide);
+        paint.setShader(SkGradientShader::MakeLinear(across, colorsOf, nullptr, 2, SkTileMode::kClamp));
+        paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, wide * 0.45f));
+        paint.setDither(true);
+        canvas.drawPath(path, paint);
     };
-    canvas.drawRect(r, ui::fill(0xFF070A18));
-    glow(90, 0, 520, 0xC0142A60);
-    glow(470, -10, 430, 0xB0343488);
-    glow(720, 90, 440, 0x90421A62);
-    glow(600, 500, 460, 0x80242A70);
-    glow(60, 480, 420, 0x70301850);
+    ribbon(150, 26, 0.0f, 70, 0x902563EB, 0x706D28D9);
+    ribbon(115, 34, 2.2f, 30, 0x5538BDF8, 0x80A855F7);
+
+    // Light behind the icon.
+    const SkColor halo[] = {0x556D7BFF, 0x006D7BFF};
+    SkPaint light;
+    light.setShader(SkGradientShader::MakeRadial({kWidth / 2.0f, 132}, 190, halo, nullptr, 2,
+                                                 SkTileMode::kClamp));
+    light.setDither(true);
+    canvas.drawRect(all, light);
+
+    // Cloud banks, nearer ones darker and faster.
+    const auto clouds = [&](float y, float height, float length, float speed, SkColor top,
+                            SkColor bottom) {
+        SkPath path;
+        path.moveTo(0, kHeight);
+        for (float x = 0; x <= kWidth + 8; x += 8) {
+            const float u = (x + t * speed) / length;
+            path.lineTo(x, y - height * (0.65f * std::sin(u) + 0.35f * std::sin(u * 2.3f + 1.7f)));
+        }
+        path.lineTo(kWidth + 8, kHeight);
+        path.close();
+        const SkPoint down[] = {{0, y - height}, {0, kHeight}};
+        const SkColor colorsOf[] = {top, bottom};
+        SkPaint paint;
+        paint.setAntiAlias(true);
+        paint.setShader(SkGradientShader::MakeLinear(down, colorsOf, nullptr, 2, SkTileMode::kClamp));
+        paint.setDither(true);
+        canvas.drawPath(path, paint);
+    };
+    clouds(408, 22, 95, 5, 0x806D5BD0, 0x30332266);
+    clouds(432, 18, 70, -8, 0x90364FB5, 0x50181C4A);
+    clouds(458, 14, 55, 12, 0xF0161A44, 0xFF080A1C);
 }
 
 void draw(SkCanvas& canvas) {
@@ -160,7 +206,7 @@ void draw(SkCanvas& canvas) {
     canvas.clear(colors().background);
     ui::box(canvas, SkRect::MakeWH(kWidth, kHeight).makeInset(0.5f, 0.5f), 0, colors().background,
             colors().border);
-    sky(canvas);
+    backdrop(canvas);
     if (setup.screen == Screen::Welcome) welcome(view);
     else if (setup.screen == Screen::Options) options(view);
     else if (setup.screen == Screen::Installing) installing(view);
@@ -277,6 +323,10 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             if (wparam == VK_ESCAPE) DestroyWindow(window);
             return 0;
         case WM_TIMER:
+            if (wparam == 2) {  // The backdrop drifts, unless nobody can see it.
+                if (!IsIconic(window)) InvalidateRect(window, nullptr, FALSE);
+                return 0;
+            }
             if (progress() >= 1) {
                 KillTimer(window, kProgressTimer);
                 setup.screen = Screen::Done;
@@ -324,6 +374,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     const DWM_WINDOW_CORNER_PREFERENCE round = DWMWCP_ROUND;  // Windows 11; 10 ignores it.
     DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &round, sizeof(round));
     ShowWindow(window, offScreen ? SW_SHOWNOACTIVATE : show);
+    SetTimer(window, 2, 40, nullptr);
 
     MSG message;
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
