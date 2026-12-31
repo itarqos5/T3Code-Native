@@ -12,6 +12,7 @@ endif()
 
 add_executable(desktop WIN32 main.cpp app.cpp ui.cpp main_view.cpp chat.cpp settings_view.cpp draw.cpp title_bar.cpp client.cpp snow.cpp editor.cpp attach.cpp app.rc)
 add_dependencies(desktop backend)
+t3n_version(desktop "T3 Code Native")
 set_target_properties(desktop PROPERTIES OUTPUT_NAME T3Native)
 target_compile_definitions(desktop PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_compile_options(desktop PRIVATE /W4 /permissive- /utf-8 /external:W0)

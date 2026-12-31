@@ -7,3 +7,4 @@ target_link_libraries(backend PRIVATE ws2_32)
 
 target_include_directories(backend PRIVATE "${PROJECT_SOURCE_DIR}/src/common")
 target_link_libraries(backend PRIVATE winsqlite3)
+t3n_version(backend "T3 Code Native backend")
