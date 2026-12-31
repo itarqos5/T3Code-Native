@@ -16,6 +16,7 @@
 #include "live.h"
 #include "voice.h"
 #include "providers.h"
+#include "usage.h"
 #include "tailnet.h"
 
 namespace {
@@ -71,6 +72,8 @@ bool routeLibrary(SOCKET client, const std::string& line, const std::string& bod
     if (line == "POST /git/status HTTP/1.1") return reply(git::status(input["path"].str()));
     if (line == "POST /git/do HTTP/1.1") return reply(git::apply(input));
     if (line == "POST /github/list HTTP/1.1") return reply(github::list(input));
+    if (line == "POST /usage HTTP/1.1") return reply(usage::report(input["providers"]));
+    if (line == "POST /usage/limits HTTP/1.1") return reply(usage::limits(input["providers"]));
     if (line == "POST /github/checkout HTTP/1.1") return reply(github::checkout(input));
     if (line == "POST /stop HTTP/1.1") {
         agent::stop(input["run"].str());

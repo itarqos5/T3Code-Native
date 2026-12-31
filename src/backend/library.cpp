@@ -858,6 +858,18 @@ json::Value unfinished(const std::string& file, long long started) {
     return list;
 }
 
+void openCodeMessages(const std::function<void(const std::string&, const std::string&)>& each) {
+    std::error_code error;
+    for (const auto& entry : fs::directory_iterator(openCodeFolder(), error)) {
+        if (entry.path().extension() != ".db") continue;
+        const Database db(entry.path());
+        // The newer layout and the older one; a database may hold either or both.
+        for (const char* sql : {"SELECT id, data FROM session_message WHERE type = 'assistant'",
+                                "SELECT id, data FROM message"})
+            db.query(sql, [&](auto column) { each(column(0), column(1)); });
+    }
+}
+
 json::Value codexModels() {
     const Value cache = json::parse(slice(home() / ".codex" / "models_cache.json", 4 << 20, false));
     Value list = Value::array();

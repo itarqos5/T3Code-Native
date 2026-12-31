@@ -2,6 +2,7 @@
 
 // The imported projects and threads. Other tools' files are only ever read.
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,8 @@ std::string locate(const std::string& source, const std::string& id);  // A sess
 // The commands and helpers a Claude session started that haven't finished, oldest first:
 // [{what, since, background}]. Reads only what was added to the file since the last call.
 json::Value unfinished(const std::string& file, long long started);
+// Calls with every message OpenCode keeps: its id and its JSON.
+void openCodeMessages(const std::function<void(const std::string&, const std::string&)>& each);
 json::Value codexModels();  // The models Codex offers this account.
 bool knownProject(const std::string& path);
 json::Value changes(const std::string& path);  // Uncommitted lines added and removed.
