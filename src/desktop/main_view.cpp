@@ -57,7 +57,7 @@ void sourceMark(SkCanvas& canvas, const std::string& source, float right, float 
 void rowBackground(View& view, const SkRect& r, const SkRect& clip, Action action, int arg,
                    bool selected) {
     const bool hot = view.hit(r, action, arg, true, &clip);
-    if (selected) round(view.canvas, r, 8, colors().raisedHover);
+    if (selected) box(view.canvas, r, 8, colors().raised, colors().border);
     else if (hot) round(view.canvas, r, 8, view.hover(colors().raised));
 }
 
@@ -89,17 +89,23 @@ void sidebarList(View& view, const SkRect& clip) {
             badge(canvas, project, 18, y + 9);
             text(canvas, fit(project, font(12), width - 110), 40, y + 21.5f, font(12),
                  colors().muted);
+            bool asking = false;
             if (const Live* session = liveOf(model, thread)) {  // Running right now.
-                const bool asking = session->status == "waiting";
+                asking = session->status == "waiting";
                 const bool busy = session->status == "busy";
                 const SkColor tone = asking ? colors().warning : busy ? colors().accent : colors().success;
-                const std::string label = asking ? "Needs you" : busy ? "Working" : "Running";
+                const std::string label =
+                    !asking ? busy ? "Working" : "Running"
+                    : session->waitingFor.find("permission") != std::string::npos ? "Approval"
+                                                                                 : "Input";
                 textRight(canvas, label, right, y + 21.5f, font(12, true), tone);
-                canvas.drawCircle(right - textWidth(label, font(12, true)) - 8, y + 17.5f, 3, fill(tone));
+                const float mark = right - textWidth(label, font(12, true));
+                if (asking) icon(canvas, kShield, mark - 19, y + 10, 14, tone);
+                else canvas.drawCircle(mark - 8, y + 17.5f, 3, fill(tone));
             } else {
                 textRight(canvas, age(thread.updated), right, y + 21.5f, font(12), colors().muted);
             }
-            const SkFont title = font(14, true);
+            const SkFont title = font(14, asking);  // Bold only when it wants you.
             text(canvas, fit(thread.title, title, width - 37), 18, y + 47, title, colors().text);
             icon(canvas, thread.branch.empty() ? kMonitor : kBranch, 18, y + 57, 14, colors().dim);
             text(canvas,
@@ -150,11 +156,12 @@ void sidebar(View& view, float height) {
          colors().muted);
 
     // Search opens the palette; beside it, the project filter and new thread.
-    const SkRect search = SkRect::MakeXYWH(8, 62, sidebarWidth - 86, 30);
+    const SkRect search = SkRect::MakeXYWH(8, 62, sidebarWidth - 114, 30);
     if (view.hit(search, Action::Palette)) round(canvas, search, 8, view.hover(colors().raised));
     icon(canvas, kSearch, 17, 69, 15, colors().muted);
     text(canvas, "Search", 40, 82, font(14, true), colors().muted);
-    view.iconButton(sidebarWidth - 66, 62, kFilter, Action::PaletteProjects, model.project >= 0);
+    view.iconButton(sidebarWidth - 94, 62, kFilter, Action::PaletteProjects, model.project >= 0);
+    view.iconButton(sidebarWidth - 66, 62, kFolderPlus, Action::AddFolder);
     view.iconButton(sidebarWidth - 38, 62, kCompose, Action::NewThread);
 
     float top = 100;
@@ -180,11 +187,14 @@ void sidebar(View& view, float height) {
     const SkRect row = SkRect::MakeXYWH(8, height - 80, sidebarWidth - 17, 30);
     if (view.hit(row, Action::ShowArchived)) round(canvas, row, 8, view.hover(colors().raised));
     text(canvas, "Settled", 18, height - 60.5f, font(12, true), colors().muted);
-    textRight(canvas, std::to_string(settled), sidebarWidth - 19, height - 60.5f, font(12),
+    textRight(canvas, std::to_string(settled), sidebarWidth - 35, height - 60.5f, font(12),
               colors().muted);
+    canvas.save();
+    canvas.rotate(-90, sidebarWidth - 24, height - 65);
+    icon(canvas, kChevronDown, sidebarWidth - 30, height - 71, 12, colors().muted);
+    canvas.restore();
     view.iconButton(10, height - 38, kGear, Action::OpenSettings);
     view.iconButton(46, height - 38, colors().dark ? kSun : kMoon, Action::ToggleTheme);
-    view.iconButton(82, height - 38, kFolderPlus, Action::AddFolder);
 }
 
 void header(View& view, float left, float width) {
