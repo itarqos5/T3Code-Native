@@ -36,6 +36,8 @@ cd T3Code-Native
 .\build.ps1 -Run
 ```
 
+The build also makes `T3Setup.exe`, a preview of the installer. It only shows the screens: nothing is installed yet.
+
 The first build downloads a prebuilt Skia into `third_party/skia` and checks its hash. The programs end up in `build\release\bin`: `T3Native.exe` is the app, and it needs `backend.exe` beside it.
 
 | Option | Effect |
@@ -61,6 +63,7 @@ The first build downloads a prebuilt Skia into `third_party/skia` and checks its
 src/desktop   the window and everything drawn in it (Skia on the CPU, Win32)
 src/backend   a small HTTP server that runs the agents and reads their history
 src/common    the JSON reader and writer both use
+src/installer the installer (screens only, so far)
 ref           screenshots of T3 Code used as a design reference
 ```
 
