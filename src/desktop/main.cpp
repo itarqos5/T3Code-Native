@@ -129,7 +129,8 @@ bool step() {
     moving |= glide(s.nav, static_cast<float>(m.settingsPage), dt, 22, 0.01f);
     const bool on[ui::kToggles] = {m.allProjects, m.panelOpen,  m.wideChat,   m.confirmRemove,
                                    m.animations,  m.snow,       m.showTools,  m.flash,
-                                   m.sound,       m.enabled[0], m.enabled[1]};
+                                   m.sound,       m.enabled[0], m.enabled[1], m.enabled[2],
+                                   m.enabled[3]};
     for (int i = 0; i < ui::kToggles; ++i)
         moving |= glide(s.toggles[i], on[i] ? 1.0f : 0.0f, dt, 20, 0.01f);
     moving |= advance(s.enter, dt, 0.24f);

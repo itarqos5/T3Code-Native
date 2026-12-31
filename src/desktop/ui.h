@@ -13,7 +13,17 @@ class Screen;
 
 namespace ui {
 
-enum Provider { kClaude, kCodex, kProviderCount };
+enum Provider { kClaude, kCodex, kOpenCode, kAntigravity, kProviderCount };
+inline constexpr const char* kProviderIds[] = {"claude", "codex", "opencode", "antigravity"};
+inline constexpr const char* kProviderNames[] = {"Claude", "Codex", "OpenCode", "Antigravity"};
+
+// The provider a thread's source names, or -1 for a tool this app can't run.
+inline int providerOf(const std::string& source) {
+    if (source == "claude-app") return kClaude;
+    for (int i = 0; i < kProviderCount; ++i)
+        if (source == kProviderIds[i]) return i;
+    return -1;
+}
 
 enum class Status { Unknown, Checking, NotInstalled, SignedOut, SigningIn, Connected };
 
@@ -82,6 +92,7 @@ enum class Menu {
     None = -1,
     Provider, Model, Effort, Access,  // Also used by Settings for new threads.
     SendKey, UiScale, TextSize, ClaudeModel, ClaudeEffort, CodexModel, CodexEffort, Branch,
+    OpenCodeModel, AntigravityModel,
 };
 
 // The text boxes drawn by the app itself. The message box is a real Windows one instead.
@@ -147,9 +158,9 @@ enum class Theme { System, Dark, Light };
 
 enum class Setting {
     AllProjects, Panel, WideChat, ConfirmRemove, Animations, Snow, ShowTools, Flash, Sound,
-    ClaudeEnabled, CodexEnabled,
+    ClaudeEnabled, CodexEnabled, OpenCodeEnabled, AntigravityEnabled,
 };
-constexpr int kToggles = 11;
+constexpr int kToggles = 13;
 
 // Where things are on screen right now, on the way to where the model says they belong.
 // Progress values run from 0 to 1.
@@ -272,7 +283,7 @@ struct Model {
     bool showTools = true;
     bool flash = true;   // Flash the taskbar when a reply finishes elsewhere.
     bool sound = false;
-    bool enabled[kProviderCount] = {true, true};
+    bool enabled[kProviderCount] = {true, true, true, true};
     int uiScale = 1;     // Index into the interface sizes.
     int textSize = 1;    // Index into the chat text sizes.
     int sendKey = 0;     // 0: Enter, 1: Ctrl+Enter.
@@ -301,7 +312,7 @@ struct Model {
 };
 
 enum class Action {
-    None, SignInClaude, SignInCodex, Detect, Continue,
+    None, SignIn, Detect, Continue,
     ToggleSource, Import, SkipImport, ImportBack,
     SelectProject, AllProjects, ShowProjects, SelectThread, Search, ClearSearch, AddFolder,
     ToggleSidebar, TogglePanel, ToggleTheme, OpenSettings, CloseSettings, SetTheme,

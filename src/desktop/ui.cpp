@@ -54,12 +54,13 @@ void accounts(View& view, float width, float height) {
         if (!account.detail.empty()) status = account.detail;
         logo(canvas, static_cast<Provider>(i), left + 137, y + 10, 18,
              claude ? kClaudeOrange : colors().muted);
-        text(canvas, claude ? "Claude" : "Codex", left + 168, y + 15, font(14, true), colors().text);
+        text(canvas, kProviderNames[i], left + 168, y + 15, font(14, true), colors().text);
         text(canvas, status, left + 168, y + 34, font(12.5f),
              connected ? colors().success : colors().muted);
-        view.button(SkRect::MakeXYWH(right - 92, y + 8, 92, 28),
+        if (connected || i == kClaude || i == kCodex)  // The others sign in from their terminal.
+            view.button(SkRect::MakeXYWH(right - 92, y + 8, 92, 28),
                     connected ? "Connected" : waiting ? "Cancel" : "Sign in",
-                    claude ? Action::SignInClaude : Action::SignInCodex, 0, !connected && !waiting,
+                    Action::SignIn, i, !connected && !waiting,
                     !connected && account.status != Status::NotInstalled &&
                         account.status != Status::Checking);
     }
@@ -353,13 +354,12 @@ std::vector<PaletteItem> paletteItems(const Model& model) {
 
 bool continuable(const Model& model) {
     if (model.newThread || model.thread < 0) return false;
-    const std::string& source = model.threads[model.thread].source;
-    return source == "claude" || source == "claude-app" || source == "codex";
+    return providerOf(model.threads[model.thread].source) >= 0;
 }
 
 int composerProvider(const Model& model) {
     if (!continuable(model)) return model.provider;
-    return model.threads[model.thread].source == "codex" ? kCodex : kClaude;
+    return providerOf(model.threads[model.thread].source);
 }
 
 MenuList menuList(const Model& model, Menu menu) {
@@ -381,32 +381,37 @@ MenuList menuList(const Model& model, Menu menu) {
     const int provider = composerProvider(model);
     switch (menu) {
         case Menu::Provider:
-            list.labels = {"Claude", "Codex"};
+            list.labels.assign(kProviderNames, kProviderNames + kProviderCount);
+            for (int p = 0; p < kProviderCount; ++p) list.logos.push_back(p);
             list.current = model.provider;
             break;
         case Menu::Model: {
-            // A thread stays with its own tool; a new one can go to either.
-            const bool both = !continuable(model);
+            // The provider's own models, then, for a new thread, the other providers.
             int current = 0;
-            for (int p = 0; p < kProviderCount; ++p) {
-                if (!both && p != provider) continue;
-                for (const ModelChoice& choice : model.models[p]) {
-                    if (p == provider && choice.id == model.chosenModel[p])
-                        current = static_cast<int>(list.labels.size());
-                    list.labels.push_back(choice.name);
-                    list.logos.push_back(p);
-                }
+            for (const ModelChoice& choice : model.models[provider]) {
+                if (choice.id == model.chosenModel[provider])
+                    current = static_cast<int>(list.labels.size());
+                list.labels.push_back(choice.name);
+                list.logos.push_back(provider);
             }
             list.current = current;
+            list.split = static_cast<int>(list.labels.size());
+            for (int p = 0; !continuable(model) && p < kProviderCount; ++p) {
+                if (p == provider || model.accounts[p].status == Status::NotInstalled) continue;
+                list.labels.push_back("Use " + std::string(kProviderNames[p]));
+                list.logos.push_back(p);
+            }
             const int effort = composerProvider(model);
             std::string level = kEffortNames[0];
             for (int i = 0; i < 6; ++i)
                 if (model.effort[effort] == kEfforts[i]) level = kEffortNames[i];
             constexpr const char* kAccess[] = {"Restricted", "Edit files", "Full access"};
-            list.split = static_cast<int>(list.labels.size());
-            list.labels.push_back("Effort: " + std::string(model.effort[effort].empty() ? "Default" : level));
+            // OpenCode and Antigravity pick effort by model.
+            if (effort == kClaude || effort == kCodex) {
+                list.labels.push_back("Effort: " + std::string(model.effort[effort].empty() ? "Default" : level));
+                list.logos.push_back(-1);
+            }
             list.labels.push_back("Permissions: " + std::string(kAccess[model.access]));
-            list.logos.push_back(-1);
             list.logos.push_back(-1);
             break;
         }
@@ -427,6 +432,8 @@ MenuList menuList(const Model& model, Menu menu) {
             list.labels = {"Small", "Default", "Large", "Extra large"};
             list.current = model.textSize;
             break;
+        case Menu::OpenCodeModel: models(kOpenCode); break;
+        case Menu::AntigravityModel: models(kAntigravity); break;
         case Menu::ClaudeModel: models(kClaude); break;
         case Menu::CodexModel: models(kCodex); break;
         case Menu::ClaudeEffort: efforts(kClaude); break;

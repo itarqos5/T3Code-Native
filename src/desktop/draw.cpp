@@ -270,7 +270,8 @@ void logo(SkCanvas& canvas, Provider provider, float x, float y, float size, SkC
         path.setFillType(SkPathFillType::kEvenOdd);
         return path;
     };
-    static const SkPath paths[] = {parse(kClaudePath), parse(kOpenAiPath)};
+    static const SkPath paths[] = {parse(kClaudePath), parse(kOpenAiPath), parse(kOpenCodePath),
+                                   parse(kAntigravityPath)};
     canvas.save();
     canvas.translate(x, y);
     canvas.scale(size / 24, size / 24);

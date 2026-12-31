@@ -312,7 +312,8 @@ void providers(Page& page) {
 
     const SkRect tabs = SkRect::MakeXYWH(page.x, page.y, page.width, 66);
     box(canvas, tabs, 12, colors().card, colors().border);
-    const float w = (page.width - 24) / 2;
+    constexpr float tabs_n = kProviderCount;
+    const float w = (page.width - 8 * (tabs_n + 1)) / tabs_n;
     for (int i = 0; i < kProviderCount; ++i) {
         const bool connected = model.accounts[i].status == Status::Connected;
         const SkRect r = SkRect::MakeXYWH(page.x + 8 + i * (w + 8), page.y + 8, w, 50);
@@ -321,7 +322,7 @@ void providers(Page& page) {
         else if (hot) round(canvas, r, 8, page.view.hover(colors().raised));
         logo(canvas, static_cast<Provider>(i), r.left() + 14, r.top() + 17, 16,
              i == kClaude ? kClaudeOrange : colors().text);
-        text(canvas, i == kClaude ? "Claude" : "Codex", r.left() + 42, r.top() + 22,
+        text(canvas, kProviderNames[i], r.left() + 42, r.top() + 22,
              font(13.5f, true), colors().text);
         canvas.drawCircle(r.left() + 45, r.top() + 35, 3,
                           fill(connected ? colors().success : colors().warning));
@@ -331,31 +332,30 @@ void providers(Page& page) {
     page.y += 78;
 
     const int tab = model.providerTab;
-    const bool claude = tab == kClaude;
+    const bool signs = tab == kClaude || tab == kCodex;  // The others sign in from their terminal.
     const Account& account = model.accounts[tab];
     const bool connected = account.status == Status::Connected;
     page.group(3);
     page.row("Account", statusOf(account), 140);
-    if (!connected)
-        page.button(110, account.status == Status::SigningIn ? "Cancel" : "Sign in",
-                    claude ? Action::SignInClaude : Action::SignInCodex, 0,
+    if (!connected && signs)
+        page.button(110, account.status == Status::SigningIn ? "Cancel" : "Sign in", Action::SignIn, tab,
                     account.status != Status::SigningIn,
                     account.status != Status::NotInstalled && account.status != Status::Checking);
     page.next();
     page.toggle("Enabled", "Allow sending messages with this provider.",
-                claude ? Setting::ClaudeEnabled : Setting::CodexEnabled);
+                static_cast<Setting>(static_cast<int>(Setting::ClaudeEnabled) + tab));
     const std::string& command = model.command[tab];
     page.row("Command", command.empty() ? "Found automatically on this computer." : command, 220);
     page.button(96, "Choose\xE2\x80\xA6", Action::ChooseCommand, tab);
     if (!command.empty()) page.button(80, "Reset", Action::ResetCommand, tab, false, true, 104);
     page.next();
 
+    if (!signs) return;
     page.heading("Sign in again");
     page.group(1);
     page.row("Start a new sign-in",
              "Use this if replies fail with an expired or revoked login.", 140);
-    page.button(110, account.status == Status::SigningIn ? "Cancel" : "Sign in",
-                claude ? Action::SignInClaude : Action::SignInCodex, 0, false,
+    page.button(110, account.status == Status::SigningIn ? "Cancel" : "Sign in", Action::SignIn, tab, false,
                 account.status != Status::NotInstalled);
     page.next();
 }
@@ -374,6 +374,12 @@ void threadsPage(Page& page) {
     page.group(2);
     page.dropdown("Model", "Default follows your Codex setting.", Menu::CodexModel);
     page.dropdown("Effort", "How long it thinks.", Menu::CodexEffort);
+    page.heading("OpenCode");
+    page.group(1);
+    page.dropdown("Model", "Default follows your OpenCode setting.", Menu::OpenCodeModel);
+    page.heading("Antigravity");
+    page.group(1);
+    page.dropdown("Model", "Effort is part of the model's name.", Menu::AntigravityModel);
 }
 
 void projects(Page& page) {

@@ -86,7 +86,7 @@ using ui::Screen;
 
 constexpr UINT kPollMs = 2000;
 constexpr ULONGLONG kLoginTimeoutMs = 5 * 60 * 1000;
-constexpr const char* kProviderIds[] = {"claude", "codex"};
+using ui::kProviderIds;
 
 // ---- Text ----
 
@@ -116,14 +116,15 @@ std::vector<Flag> flags() {
     return {{"sidebar", &m.sidebarOpen}, {"panel", &m.panelOpen}, {"confirmRemove", &m.confirmRemove},
             {"wideChat", &m.wideChat}, {"allProjects", &m.allProjects}, {"animations", &m.animations},
             {"snow", &m.snow}, {"showTools", &m.showTools}, {"flash", &m.flash}, {"sound", &m.sound},
-            {"claudeEnabled", &m.enabled[0]}, {"codexEnabled", &m.enabled[1]}};
+            {"claudeEnabled", &m.enabled[0]}, {"codexEnabled", &m.enabled[1]},
+            {"opencodeEnabled", &m.enabled[2]}, {"antigravityEnabled", &m.enabled[3]}};
 }
 
 std::vector<Number> numbers() {
     ui::Model& m = state.model;
     return {{"accent", &m.accent, ui::kThemes - 1}, {"uiScale", &m.uiScale, 3},
             {"textSize", &m.textSize, 3}, {"sendKey", &m.sendKey, 1},
-            {"provider", &m.provider, 1}, {"access", &m.access, 2},
+            {"provider", &m.provider, ui::kProviderCount - 1}, {"access", &m.access, 2},
             {"sidebarWidth", &m.sidebarWidth, 480}};
 }
 
@@ -211,7 +212,7 @@ void onAccounts(HWND window, const Reply& reply) {
 
 void signIn(HWND window, int provider) {
     ui::Account& account = state.model.accounts[provider];
-    const std::wstring base = provider == ui::kClaude ? L"/providers/claude/" : L"/providers/codex/";
+    const std::wstring base = L"/providers/" + widen(kProviderIds[provider]) + L"/";
     if (account.status == ui::Status::SigningIn) {  // The button reads "Cancel".
         account = {ui::Status::SignedOut, {}};
         post((base + L"cancel").c_str());
@@ -293,7 +294,7 @@ void toggleVoice(HWND window) {
         return;
     }
     if (ui::composerProvider(model) != ui::kClaude) {
-        model.error = "Codex voice isn't built yet. Win+H dictates with Windows.";
+        model.error = "Voice works with Claude only. Win+H dictates with Windows.";
         return;
     }
     const bool trust = state.dictation.askedTrust;
@@ -657,7 +658,9 @@ void onEvent(HWND window, const Reply& reply) {
         const std::string source = kProviderIds[state.run.provider];
         const bool viewing = viewingRun();
         if (state.run.kept) {  // A reply stays in the thread it was written in.
-            if (!state.run.key.starts_with("claude") && !state.run.key.starts_with("codex"))
+            bool own = false;  // Its own id resumes it; no need to note a separate session.
+            for (const char* id : kProviderIds) own |= state.run.key.starts_with(id);
+            if (!own)
                 resumable[state.run.key] = {state.run.provider, event["id"].str()};
             return;
         }
@@ -858,19 +861,17 @@ void pickMenu(HWND window, ui::Menu menu, int index) {
     const auto setModel = [&](int which) { model.chosenModel[which] = model.models[which][index].id; };
     switch (menu) {
         case ui::Menu::Provider: model.provider = index; break;
-        case ui::Menu::Model: {  // The row's provider and its place in that provider's models.
-            if (index >= list.split) {  // The two rows that lead on to another list.
-                model.menu = index == list.split ? ui::Menu::Effort : ui::Menu::Access;
-                break;
+        case ui::Menu::Model:
+            if (index < list.split) {
+                setModel(provider);
+            } else if (list.logos[index] >= 0) {  // Another provider: show its models.
+                model.provider = list.logos[index];
+                model.menu = ui::Menu::Model;
+            } else {  // The rows that lead on to another list.
+                model.menu = list.labels[index].starts_with("Effort") ? ui::Menu::Effort
+                                                                     : ui::Menu::Access;
             }
-            const int chosen = list.logos[index];
-            int at = index;
-            for (int p = 0; p < chosen; ++p)
-                if (!ui::continuable(model)) at -= static_cast<int>(model.models[p].size());
-            model.chosenModel[chosen] = model.models[chosen][at].id;
-            if (!ui::continuable(model)) model.provider = chosen;
             break;
-        }
         case ui::Menu::Effort: model.effort[provider] = kEfforts[index]; break;
         case ui::Menu::Access: model.access = index; break;
         case ui::Menu::SendKey:
@@ -883,6 +884,8 @@ void pickMenu(HWND window, ui::Menu menu, int index) {
         case ui::Menu::CodexModel: setModel(ui::kCodex); break;
         case ui::Menu::ClaudeEffort: model.effort[ui::kClaude] = kEfforts[index]; break;
         case ui::Menu::CodexEffort: model.effort[ui::kCodex] = kEfforts[index]; break;
+        case ui::Menu::OpenCodeModel: setModel(ui::kOpenCode); break;
+        case ui::Menu::AntigravityModel: setModel(ui::kAntigravity); break;
         case ui::Menu::Branch: pickBranch(window, index); break;
         case ui::Menu::None: break;
     }
@@ -898,8 +901,7 @@ void act(HWND window, Action action, int arg) {
 
     switch (action) {
         case Action::None: break;
-        case Action::SignInClaude: signIn(window, ui::kClaude); break;
-        case Action::SignInCodex: signIn(window, ui::kCodex); break;
+        case Action::SignIn: signIn(window, arg); break;
         case Action::Detect: detect(window); break;
         case Action::Continue: showImport(window, false); break;
         case Action::ToggleSource: model.sources[arg].selected = !model.sources[arg].selected; break;
@@ -1112,7 +1114,8 @@ void act(HWND window, Action action, int arg) {
             bool* values[ui::kToggles] = {
                 &model.allProjects, &model.panelOpen, &model.wideChat, &model.confirmRemove,
                 &model.animations,  &model.snow,      &model.showTools, &model.flash,
-                &model.sound,       &model.enabled[0], &model.enabled[1]};
+                &model.sound,       &model.enabled[0], &model.enabled[1], &model.enabled[2],
+                &model.enabled[3]};
             *values[arg] = !*values[arg];
             saveSettings();
             updateSnow(window);
@@ -1126,7 +1129,8 @@ void act(HWND window, Action action, int arg) {
             model.access = 1;
             editor::setSendWithControl(false);
             model.sidebarOpen = model.panelOpen = model.confirmRemove = model.animations = true;
-            model.showTools = model.flash = model.enabled[0] = model.enabled[1] = true;
+            model.showTools = model.flash = true;
+            for (bool& enabled : model.enabled) enabled = true;
             model.wideChat = model.allProjects = model.snow = model.sound = false;
             saveSettings();
             applyTheme(window);
@@ -1323,7 +1327,7 @@ void start(HWND window) {
                                  {"claude-opus-5-6", "Opus 5.6"},
                                  {"claude-sonnet-5-6", "Sonnet 5.6"},
                                  {"claude-haiku-5-5", "Haiku 5.5"}};
-    model.models[ui::kCodex] = {{"", "Default model"}};
+    for (int p = ui::kCodex; p < ui::kProviderCount; ++p) model.models[p] = {{"", "Default model"}};
     model.newThread = true;
     if (state.onboarded) model.screen = Screen::Main;
     detect(window);  // Auto-detect on launch.
@@ -1356,10 +1360,9 @@ bool deliver(HWND window, int index, const std::string& prompt,
     if (index >= 0) {
         const std::string& source = model.threads[index].source;
         const bool real = !standIn(model.threads[index]);
-        if (source == "claude" || source == "claude-app") provider = ui::kClaude, resume = real;
-        else if (source == "codex") provider = ui::kCodex, resume = real;
+        if (ui::providerOf(source) >= 0) provider = ui::providerOf(source), resume = real;
         if (resume) session = model.threads[index].id;
-        else if (source == "t3code" || source == "opencode" || source == "kilo")
+        else if (source == "t3code" || source == "kilo")
             resume = real;  // Stays in this thread; a new session is told what was said.
         const auto found = resumable.find(keyOf(model.threads[index]));
         if (found != resumable.end()) provider = found->second.first, session = found->second.second, resume = true;
@@ -1611,8 +1614,7 @@ void onReply(HWND window, const Reply& reply) {
             model.messagesLoading = false;
             setMessages(answer);
             if (answer["resume"].type == json::Value::Type::Object)
-                resumable[reply.tag] = {answer["resume"]["provider"].str() == "codex" ? ui::kCodex
-                                                                                      : ui::kClaude,
+                resumable[reply.tag] = {std::max(0, ui::providerOf(answer["resume"]["provider"].str())),
                                         answer["resume"]["id"].str()};
             ++model.messagesVersion;
             model.openWork.clear();
@@ -1686,8 +1688,9 @@ void onReply(HWND window, const Reply& reply) {
             break;
         }
         case Kind::Models:
-            for (const json::Value& m : answer["models"].items)
-                model.models[ui::kCodex].push_back({m["id"].str(), m["name"].str()});
+            for (int p = ui::kCodex; p < ui::kProviderCount; ++p)
+                for (const json::Value& m : answer[p == ui::kCodex ? "models" : kProviderIds[p]].items)
+                    model.models[p].push_back({m["id"].str(), m["name"].str()});
             break;
         case Kind::Diagnostics:
             for (const json::Value& fact : answer["facts"].items)
@@ -1730,7 +1733,7 @@ void onLoginTimer(HWND window) {
         if (account.status == ui::Status::SigningIn && GetTickCount64() > state.loginDeadline[i]) {
             account = {ui::Status::SignedOut, {}};
             state.model.error = "Sign-in timed out. Try again.";
-            post(i == ui::kClaude ? L"/providers/claude/cancel" : L"/providers/codex/cancel");
+            post((L"/providers/" + widen(kProviderIds[i]) + L"/cancel").c_str());
             redraw(window);
         }
     }

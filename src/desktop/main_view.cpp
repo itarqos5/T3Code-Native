@@ -39,6 +39,7 @@ std::string sourceName(const std::string& source) {
     if (source == "claude-app") return "Claude app";
     if (source == "codex") return "Codex";
     if (source == "opencode") return "OpenCode";
+    if (source == "antigravity") return "Antigravity";
     if (source == "kilo") return "Kilo Code";
     return "T3 Code";
 }
@@ -47,11 +48,11 @@ std::string sourceName(const std::string& source) {
 void sourceMark(SkCanvas& canvas, const std::string& source, float right, float y) {
     if (source == "claude" || source == "claude-app")
         logo(canvas, kClaude, right - 14, y, 14, kClaudeOrange);
-    else if (source == "codex")
-        logo(canvas, kCodex, right - 14, y, 14, colors().muted);
+    else if (providerOf(source) >= 0)
+        logo(canvas, static_cast<Provider>(providerOf(source)), right - 14, y, 14, colors().muted);
     else
-        textRight(canvas, source == "opencode" ? "OpenCode" : source == "kilo" ? "Kilo" : "T3",
-                  right, y + 11, font(11, true), colors().dim);
+        textRight(canvas, source == "kilo" ? "Kilo" : "T3", right, y + 11, font(11, true),
+                  colors().dim);
 }
 
 // A sidebar row that highlights under the mouse or when selected.
