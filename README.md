@@ -39,12 +39,13 @@ Measured on one PC. The agents are programs of their own and use their own memor
 | **Terminal** | A real PowerShell in the project folder, under the chat (Ctrl+J) |
 | **Browser** | A preview beside the chat; links in replies open in it, Ctrl+click for your own browser |
 | **Pull requests and issues** | The ones on GitHub for your projects, and check out a pull request. Needs the [GitHub CLI](https://cli.github.com) |
+| **Usage** | What each agent has used (requests and tokens by day and model), what it would have cost at API list prices, and how much of each plan's limit is left |
 | **Attachments** | Images and files by paperclip, Ctrl+V or drag and drop |
 | **Reading** | Markdown, tables, highlighted code with copy buttons, clickable links, folded steps, text selection, middle-click scrolling |
 | **Speed** | Long chats show the newest messages first and load the rest behind them |
 | **Extras** | Command palette, resizable sidebar, voice input, themes |
 
-Not there yet: usage pages, and importing Antigravity's older chats. Voice input works with Claude only.
+Not there yet: importing Antigravity's older chats. Voice input works with Claude only.
 
 ## Make it yours
 
@@ -147,6 +148,14 @@ ref           screenshots of T3 Code used as a design reference
 The app talks to the backend over `127.0.0.1:3091`. The backend only accepts requests that carry the app's own header, name that exact host and have no browser origin.
 
 For a running Claude Code session, the backend finds it through the files Claude Code keeps in `~/.claude/sessions`, and reaches it through its console window: it reads the screen for the status line and questions, and types your reply. That window has to stay open, and can be minimised.
+
+## Usage
+
+The chart button at the bottom of the sidebar opens it, and it asks which agents to read before it reads any.
+
+- **Cost and tokens** come from the history each agent keeps on this PC, including chats started outside the app. The first read goes through all of it, so it can take a while; after that only what is new is read.
+- **Limits** are what each agent's own program reports: `claude -p /usage`, `codex app-server` and `agy -p /usage`. The app never reads a sign-in. OpenCode reports no limit.
+- **Prices** are the Anthropic, OpenAI and Google list prices of 31 December 2026, written into [usage.cpp](src/backend/usage.cpp). A model with no public price (a proxy, or a free one) is counted in tokens and left out of the total.
 
 ## Your data
 
