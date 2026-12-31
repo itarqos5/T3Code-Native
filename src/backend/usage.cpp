@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -256,6 +257,48 @@ void newLines(const fs::path& path, uintmax_t& end, std::string_view needle, F f
     }
 }
 
+// What one file added, to be put together with the others afterwards.
+using Found = std::vector<std::pair<std::string, Use>>;
+
+// The same request can be written more than once, with its count growing.
+void keep(Store& store, const std::string& key, const Use& u) {
+    Use& kept = store.uses[key];
+    if (!kept.day || u.output >= kept.output) kept = u;
+}
+
+// Reads many files at once, the largest first so that none is left to the end on its own.
+template <class F>
+void together(Store& store, const std::vector<fs::path>& files, F parse) {
+    struct Job {
+        Read* read;
+        uintmax_t size;
+        Found found;
+    };
+    std::vector<Job> jobs;
+    for (const fs::path& path : files) {
+        std::error_code error;
+        const uintmax_t size = fs::file_size(path, error);
+        jobs.push_back({&store.files[utf8(path)], error ? 0 : size, {}});
+    }
+    std::vector<size_t> order(jobs.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return jobs[a].size > jobs[b].size; });
+
+    std::atomic<size_t> next{0};
+    const auto work = [&] {
+        for (size_t at; (at = next++) < order.size();) {
+            const size_t i = order[at];
+            parse(files[i], *jobs[i].read, jobs[i].found);
+        }
+    };
+    std::vector<std::thread> others;
+    for (unsigned i = 1; i < std::min(std::thread::hardware_concurrency(), 8u); ++i) others.emplace_back(work);
+    work();
+    for (std::thread& each : others) each.join();
+    for (const Job& job : jobs)
+        for (const auto& [key, u] : job.found) keep(store, key, u);
+}
+
 // Every .jsonl below a folder.
 std::vector<fs::path> logs(const fs::path& folder) {
     std::vector<fs::path> found;
@@ -269,9 +312,8 @@ std::vector<fs::path> logs(const fs::path& folder) {
 // ---- Each tool ----
 
 void claude(Store& store) {
-    for (const fs::path& path : logs(home() / ".claude" / "projects")) {
-        Read& read = store.files[utf8(path)];
-        newLines(path, read.end, "\"usage\"", [&](const Value& line) {
+    together(store, logs(home() / ".claude" / "projects"), [](const fs::path& path, Read& read, Found& found) {
+        newLines(path, read.end, "usage\"", [&](const Value& line) {
             const Value& message = line["message"];
             const Value& used = message["usage"];
             const std::string& model = message["model"].str();
@@ -285,18 +327,16 @@ void claude(Store& store) {
             if (writes.type != Value::Type::Object) u.write5m = used["cache_creation_input_tokens"].integer();
             // One reply is written once per part of it, each with the same count so far.
             const std::string& id = message["id"].str();
-            Use& kept = store.uses["c" + (id.empty() ? line["uuid"].str() : id)];
-            if (!kept.day || u.output >= kept.output) kept = u;
+            found.emplace_back("c" + (id.empty() ? line["uuid"].str() : id), u);
         });
-    }
+    });
 }
 
 void codex(Store& store) {
     std::vector<fs::path> files = logs(home() / ".codex" / "sessions");
     for (const fs::path& path : logs(home() / ".codex" / "archived_sessions")) files.push_back(path);
-    for (const fs::path& path : files) {
-        Read& read = store.files[utf8(path)];
-        newLines(path, read.end, "\"payload\"", [&](const Value& line) {
+    together(store, files, [](const fs::path& path, Read& read, Found& found) {
+        newLines(path, read.end, "payload\"", [&](const Value& line) {
             const Value& payload = line["payload"];
             if (line["type"].str() == "turn_context") {
                 read.model = payload["model"].str();
@@ -314,11 +354,12 @@ void codex(Store& store) {
             read.totalIn = in, read.totalCached = cached, read.totalWritten = written, read.totalOut = out;
             if (newIn < 0 || newOut < 0 || newIn + newOut == 0) return;
             const std::string& at = line["timestamp"].str();
-            store.uses["x" + at + utf8(path.filename()) + std::to_string(in)] = {
-                dayOf(at), "codex", read.model.empty() ? "codex" : read.model,
-                std::max(0LL, newIn - newCached - newWritten), newCached, newWritten, 0, newOut};
+            found.emplace_back("x" + at + utf8(path.filename()) + std::to_string(in),
+                               Use{dayOf(at), "codex", read.model.empty() ? "codex" : read.model,
+                                   std::max(0LL, newIn - newCached - newWritten), newCached, newWritten,
+                                   0, newOut});
         });
-    }
+    });
 }
 
 void openCode(Store& store) {
@@ -342,7 +383,7 @@ void antigravity(Store& store) {
     for (const auto& folder : fs::directory_iterator(brain, error)) {
         const fs::path path = folder.path() / ".system_generated" / "logs" / "transcript.jsonl";
         Read& read = store.files[utf8(path)];
-        newLines(path, read.end, "\"output_tokens\"", [&](const Value& line) {
+        newLines(path, read.end, "output_tokens\"", [&](const Value& line) {
             if (line["type"].str() != "PLANNER_RESPONSE") return;
             std::string model = line["model"].str();
             // The effort is part of the name; the price is the same.
@@ -412,7 +453,7 @@ Value codexSaved(std::string& asOf) {
         uintmax_t end = 0;
         Value last;
         std::string at;
-        newLines(files[i], end, "\"rate_limits\"", [&](const Value& line) {
+        newLines(files[i], end, "rate_limits\"", [&](const Value& line) {
             if (line["payload"]["rate_limits"].type != Value::Type::Object) return;
             last = line["payload"]["rate_limits"];
             at = line["timestamp"].str();
