@@ -44,11 +44,16 @@ bool shows(const std::vector<std::string>& lines, const char* words) {
 
 // What is in Claude Code's prompt box. false when the box isn't on screen.
 bool promptText(const std::vector<std::string>& lines, std::string& out) {
-    const std::string marker = "\xE2\x9D\xAF";  // ❯
+    // ❯, or a plain > where Claude Code thinks the terminal can't draw it: as when the app is
+    // started from Explorer, which sets no TERM.
+    const std::string_view markers[] = {"\xE2\x9D\xAF", ">"};
     const std::string rule = "\xE2\x94\x80";    // ─
     for (size_t i = lines.size(); i-- > 1;) {
-        if (!lines[i].starts_with(marker) || !lines[i - 1].starts_with(rule)) continue;
-        out = lines[i].substr(marker.size());
+        size_t marker = 0;
+        for (const std::string_view mark : markers)
+            if (lines[i].starts_with(mark)) marker = mark.size();
+        if (!marker || !lines[i - 1].starts_with(rule)) continue;
+        out = lines[i].substr(marker);
         for (size_t j = i + 1; j < lines.size() && !lines[j].starts_with(rule); ++j)
             out += " " + lines[j].substr(std::min(lines[j].find_first_not_of(' '), lines[j].size()));
         // While recording, the cursor is a bar that follows the microphone's level.
