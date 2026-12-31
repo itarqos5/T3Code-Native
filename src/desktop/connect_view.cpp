@@ -1,10 +1,8 @@
 // The T3 Connect page, and the question asked when another PC wants in.
 
 #include <algorithm>
-#include <cmath>
 
 #include "draw.h"
-#include "include/effects/SkGradientShader.h"
 
 namespace ui {
 namespace {
@@ -66,27 +64,6 @@ void top(View& view, float x, float y, float width) {
                       fill(on ? kWhite : colors().muted));
 }
 
-// The same night sky as behind the sidebar's title, across the top of the page.
-void sky(SkCanvas& canvas, float left, float width) {
-    if (!colors().dark || colors().christmas) return;
-    const SkRect r = SkRect::MakeLTRB(left, 0, width, 520);
-    const auto glow = [&](float x, float y, float radius, SkColor color) {
-        const SkColor stops[] = {color, color & 0x00FFFFFF};
-        SkPaint paint;
-        paint.setShader(SkGradientShader::MakeRadial({x, y}, radius, stops, nullptr, 2,
-                                                     SkTileMode::kClamp));
-        paint.setDither(true);
-        canvas.drawRect(r, paint);
-    };
-    const float span = width - left;
-    glow(left + span * 0.18f, -40, 420, 0x802447B8);
-    glow(left + span * 0.66f, -80, 480, 0x885A3CC8);
-    glow(left + span * 0.95f, 60, 340, 0x50702A8C);
-    for (int i = 0; i < 46; ++i)
-        canvas.drawCircle(left + std::fmod(i * 197.0f, span), std::fmod(i * 83.0f, 360.0f) + 8,
-                          i % 7 == 0 ? 1.1f : 0.7f, fill(i % 3 ? 0x50FFFFFF : 0x90FFFFFF));
-}
-
 // How it works, while it is off.
 void steps(SkCanvas& canvas, float x, float y, float width) {
     constexpr const char* kSteps[3][3] = {
@@ -115,8 +92,6 @@ void drawConnect(View& view, float left, float width) {
     const float x = left + (width - left - column) / 2;
     const float middle = x + column / 2;
     float y = 76;  // Under the header.
-
-    sky(canvas, left, width);
 
     top(view, x, y, column);
     y += 92 + 28;
