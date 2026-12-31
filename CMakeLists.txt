@@ -27,6 +27,7 @@ set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+add_subdirectory(src/t3net)
 add_subdirectory(src/backend)
 add_subdirectory(src/desktop)
 add_subdirectory(src/installer)

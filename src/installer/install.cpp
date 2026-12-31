@@ -375,6 +375,10 @@ std::wstring remove(const Progress& progress) {
         if (exists(folder + L"\\" + name)) return L"A file is in use. Close T3 Code Native and try again.";
     DeleteFileW((folder + L"\\" + kList).c_str());
     RemoveDirectoryW(folder.c_str());  // Only if nothing of the person's is left in it.
+    // The Tailscale helper the app unpacked. The sign-in and settings beside it stay.
+    const std::wstring net = known(FOLDERID_RoamingAppData, L"data") + L"\\T3Native\\net";
+    DeleteFileW((net + L"\\t3net.exe").c_str());
+    RemoveDirectoryW(net.c_str());
 
     progress(0.7f, L"Removing shortcuts");
     DeleteFileW(desktopLink().c_str());

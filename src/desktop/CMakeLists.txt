@@ -10,7 +10,12 @@ if(NOT EXISTS "${SKIA_LIB_DIR}/skia.lib")
   message(FATAL_ERROR "Skia is missing. Run .\\fetch-skia.ps1 first.")
 endif()
 
-add_executable(desktop WIN32 main.cpp app.cpp ui.cpp main_view.cpp chat.cpp settings_view.cpp draw.cpp title_bar.cpp client.cpp snow.cpp editor.cpp attach.cpp app.rc)
+# The Tailscale helper travels inside the app.
+configure_file(net.rc.in "${CMAKE_CURRENT_BINARY_DIR}/net.rc" @ONLY)
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/net.rc" PROPERTIES OBJECT_DEPENDS "${T3NET_EXE}")
+
+add_executable(desktop WIN32 "${CMAKE_CURRENT_BINARY_DIR}/net.rc" main.cpp app.cpp ui.cpp main_view.cpp chat.cpp settings_view.cpp draw.cpp title_bar.cpp client.cpp snow.cpp editor.cpp attach.cpp app.rc)
+add_dependencies(desktop t3net)
 t3n_version(desktop "T3 Code Native")
 set_target_properties(desktop PROPERTIES OUTPUT_NAME T3Native)
 target_compile_definitions(desktop PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)

@@ -9,10 +9,12 @@
 
 #include "agent.h"
 #include "backend.h"
+#include "json.h"
 #include "library.h"
 #include "live.h"
 #include "voice.h"
 #include "providers.h"
+#include "tailnet.h"
 
 namespace {
 
@@ -102,6 +104,18 @@ void route(SOCKET client, const std::string& request) {
     if (line == "GET /providers HTTP/1.1")
         return respond(client, "200 OK", providers::statusJson());
 
+    // Being on the Tailscale network.
+    if (line == "GET /connect HTTP/1.1") return respond(client, "200 OK", tailnet::statusJson());
+    if (line == "POST /connect/on HTTP/1.1" || line == "POST /connect/off HTTP/1.1") {
+        if (line.ends_with("on HTTP/1.1")) tailnet::start();
+        else tailnet::stop();
+        return respond(client, "200 OK", tailnet::statusJson());
+    }
+    if (line == "POST /connect/hello HTTP/1.1") {  // Is T3 Code Native at that address?
+        const std::string answer = tailnet::hello(
+            json::parse(request.substr(request.find("\r\n\r\n") + 4))["address"].str());
+        return respond(client, answer.empty() ? "502 Bad Gateway" : "200 OK", answer);
+    }
     if (routeLibrary(client, line, request.substr(request.find("\r\n\r\n") + 4))) return;
 
     using providers::Id;
