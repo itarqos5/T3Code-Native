@@ -14,7 +14,7 @@ endif()
 configure_file(net.rc.in "${CMAKE_CURRENT_BINARY_DIR}/net.rc" @ONLY)
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/net.rc" PROPERTIES OBJECT_DEPENDS "${T3NET_EXE}")
 
-add_executable(desktop WIN32 "${CMAKE_CURRENT_BINARY_DIR}/net.rc" main.cpp app.cpp ui.cpp main_view.cpp chat.cpp settings_view.cpp draw.cpp title_bar.cpp client.cpp connect_view.cpp snow.cpp themes.cpp highlight.cpp scenery.cpp fields.cpp git_panel.cpp git_view.cpp hub.cpp hub_view.cpp term_screen.cpp term_view.cpp term_panel.cpp pty.cpp editor.cpp attach.cpp app.rc heap.manifest)
+add_executable(desktop WIN32 "${CMAKE_CURRENT_BINARY_DIR}/net.rc" main.cpp app.cpp ui.cpp main_view.cpp chat.cpp settings_view.cpp draw.cpp title_bar.cpp client.cpp connect_view.cpp snow.cpp themes.cpp highlight.cpp scenery.cpp fields.cpp git_panel.cpp git_view.cpp hub.cpp hub_view.cpp term_screen.cpp term_view.cpp term_panel.cpp pty.cpp web.cpp browser_view.cpp browser_panel.cpp editor.cpp attach.cpp app.rc heap.manifest)
 add_dependencies(desktop t3net)
 t3n_version(desktop "T3 Code Native")
 set_target_properties(desktop PROPERTIES OUTPUT_NAME T3Native)
@@ -28,3 +28,8 @@ target_link_libraries(desktop PRIVATE backend "${SKIA_LIB_DIR}/skia.lib" dwmapi 
 foreach(name inflate inflateInit2_ inflateEnd inflateReset)
   target_link_options(desktop PRIVATE "/ALTERNATENAME:${name}=Cr_z_${name}")
 endforeach()
+
+# The built-in browser (see fetch-webview2.ps1). Edge's runtime does the work; this is its loader.
+set(WEBVIEW2 "${PROJECT_SOURCE_DIR}/third_party/webview2/build/native")
+target_include_directories(desktop SYSTEM PRIVATE "${WEBVIEW2}/include")
+target_link_libraries(desktop PRIVATE "${WEBVIEW2}/x64/WebView2LoaderStatic.lib" version)

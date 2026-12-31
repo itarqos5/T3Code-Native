@@ -85,7 +85,7 @@ enum class Menu {
 };
 
 // The text boxes drawn by the app itself. The message box is a real Windows one instead.
-enum class Field { None = -1, Commit, Branch, HubSearch, Terminal, kCount };
+enum class Field { None = -1, Commit, Branch, HubSearch, Terminal, Address, kCount };
 
 struct TextBox {
     std::string text;
@@ -93,7 +93,12 @@ struct TextBox {
 };
 
 // What is open beside the chat.
-enum class Pane { None, Diff };
+enum class Pane { None, Diff, Browser };
+
+struct BrowserState {
+    std::string address, title, error;
+    bool back = false, forward = false, loading = false;
+};
 
 struct GitFile {
     std::string path, code;  // M, A, D ...
@@ -190,6 +195,7 @@ struct Model {
     HubData hubData;
     bool pageShown() const { return connect || hub != Hub::None; }  // In place of the chat.
     Pane pane = Pane::None;
+    BrowserState browser;
     Git git;
     float paneScroll = 0;  // From the top.
     Field field = Field::None;  // The drawn text box that has the keyboard.
@@ -307,6 +313,7 @@ enum class Action {
     ConnectSignOut, ConnectCopy, OpenLink,
     ToggleWork, CopyMessage, CopyCode, ChatBottom, RemoveAttachment, OpenImage, Answer, Interrupt, QueueNow, QueueRemove,
     AddHere, BrowseInto, BrowseUp, PickFolder,
+    ToggleBrowser, WebBack, WebForward, WebReload, WebExternal,
     ToggleTerminal, TerminalRestart, TerminalClose,
     OpenPulls, OpenIssues, HubState, HubRefresh, HubOpen, HubCheckout,
     FocusField, ToggleDiff, ClosePane, GitRefresh, GitOpenFile, GitStage, GitCommit, GitPull, GitPush,
@@ -327,6 +334,7 @@ struct Frame {
     SkRect content = SkRect::MakeEmpty();  // The part the wheel scrolls otherwise.
     SkRect pane = SkRect::MakeEmpty();     // ... and the pane beside it.
     float paneMax = 0;
+    SkRect web = SkRect::MakeEmpty();      // Where the browser's page goes.
     SkRect terminal = SkRect::MakeEmpty();  // Its grid of characters.
     SkRect terminalEdge = SkRect::MakeEmpty();
     int terminalCols = 0, terminalRows = 0, terminalFirstLine = 0, terminalScrollMax = 0;

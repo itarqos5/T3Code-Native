@@ -200,6 +200,8 @@ bool render(HWND window, HDC screen, bool printing) {
     }
     state.keepPlace = false;
     if (!printing && fitTerminal()) InvalidateRect(window, nullptr, FALSE);
+    if (!printing)
+        showBrowser(window, scale, model.screen == ui::Screen::Main && win.ghostLeft == 0 && model.motion.enter >= 1);
     if (win.scrolling) {  // The mark the mouse is measured from.
         const float x = win.markX, y = win.markY;
         canvas.drawCircle(x, y, 15, ui::fill(ui::colors().raised));
@@ -810,6 +812,9 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             if (wparam == kSnowTimer && win.memory)
                 snow::step(window, static_cast<uint32_t*>(win.pixels), win.memory, scaleOf(window));
             return 0;
+        case WM_MOVE:
+            browserMoved();
+            break;
         case WM_DESTROY:
             PostQuitMessage(0);
             return 0;

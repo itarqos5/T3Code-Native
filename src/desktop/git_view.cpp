@@ -149,20 +149,8 @@ void drawDiff(View& view, const SkRect& area) {
     const Model& model = view.model;
     const Git& git = model.git;
     const float left = area.left(), right = area.right();
-    view.frame.pane = area;
-    canvas.drawRect(area, fill(colors().background));
-    line(canvas, left + 0.5f, 0, left + 0.5f, area.bottom());
-    line(canvas, left, area.top() + 0.5f, right, area.top() + 0.5f);
-
-    // The tab, and closing the pane.
-    float y = area.top() + 8;
-    const SkRect tab = SkRect::MakeXYWH(left + 10, y, 74, 28);
-    round(canvas, tab, 8, colors().raised);
-    icon(canvas, kDiff, tab.left() + 10, y + 7, 14, colors().text);
-    text(canvas, "Diff", tab.left() + 32, y + 19, font(13, true), colors().text);
-    view.iconButton(right - 38, y, kCross, Action::ClosePane);
-    view.iconButton(right - 68, y, kRefresh, Action::GitRefresh);
-    y += 40;
+    view.iconButton(right - 68, area.top() + 8, kRefresh, Action::GitRefresh);
+    float y = area.top() + 48;
 
     if (!git.loaded) {
         centered(canvas, "Reading changes\xE2\x80\xA6", area.centerX(), area.top() + 120, font(13),
@@ -284,6 +272,35 @@ void drawDiff(View& view, const SkRect& area) {
     }
     view.frame.paneMax = std::max(0.0f, y + model.paneScroll - top - clip.height());
     canvas.restore();
+}
+
+void drawPane(View& view, const SkRect& area) {
+    SkCanvas& canvas = view.canvas;
+    const Model& model = view.model;
+    const float left = area.left(), right = area.right();
+    view.frame.pane = area;
+    canvas.drawRect(area, fill(colors().background));
+    line(canvas, left + 0.5f, 0, left + 0.5f, area.bottom());
+    line(canvas, left, area.top() + 0.5f, right, area.top() + 0.5f);
+
+    const float y = area.top() + 8;
+    float x = left + 10;
+    const auto tab = [&](Pane which, Icon mark, const char* name, Action action) {
+        const float width = textWidth(name, font(13, true)) + 46;
+        const SkRect r = SkRect::MakeXYWH(x, y, width, 28);
+        const bool on = model.pane == which;
+        const bool hot = view.hit(r, on ? Action::None : action);
+        if (on) round(canvas, r, 8, colors().raised);
+        else if (hot) round(canvas, r, 8, view.hover(colors().raised));
+        icon(canvas, mark, x + 10, y + 7, 14, on ? colors().text : colors().muted);
+        text(canvas, name, x + 32, y + 19, font(13, true), on ? colors().text : colors().muted);
+        x += width + 4;
+    };
+    if (shownProject(model) >= 0) tab(Pane::Diff, kDiff, "Diff", Action::ToggleDiff);
+    tab(Pane::Browser, kGlobe, "Browser", Action::ToggleBrowser);
+    view.iconButton(right - 38, y, kCross, Action::ClosePane);
+    if (model.pane == Pane::Diff) drawDiff(view, area);
+    else drawBrowser(view, area);
 }
 
 }  // namespace ui

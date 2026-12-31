@@ -67,6 +67,7 @@ bool onFieldKey(HWND window, WPARAM key) {
     } else if (key == VK_RETURN) {
         if (model.field == ui::Field::Commit) run(window, ui::Action::GitCommit, 0);
         else if (model.field == ui::Field::Branch) submitBranch(window);
+        else if (model.field == ui::Field::Address) submitAddress(window);
     } else {
         return false;
     }

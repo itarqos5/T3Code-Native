@@ -104,6 +104,14 @@ void pickBranch(HWND window, int index);
 void onGitReply(const Reply& reply);
 void submitBranch(HWND window);
 
+// browser_panel.cpp
+void openInBrowser(HWND window, const std::string& address);
+void browserAction(HWND window, ui::Action action);
+void focusAddress();                    // The address bar was clicked.
+void submitAddress(HWND window);        // ... or Enter pressed in it.
+void showBrowser(HWND window, float scale, bool still);  // After drawing: places the page.
+void browserMoved();
+
 // term_panel.cpp
 void toggleTerminal(HWND window);
 void endTerminal();             // Ends the shown project's shell.
@@ -143,6 +151,7 @@ bool pasteFiles(HWND window);     // False when the clipboard holds no files or 
 void dropFiles(HWND window, HDROP drop);
 void onDraftChanged(HWND window);
 void sendMessage(HWND window);
+void openLink(HWND window, const std::string& address);  // In the user's own browser.
 void copyText(HWND window, const std::string& text);
 void flushQueue(HWND window);  // Sends waiting messages that can go now.
 void typeToSession(HWND window, const std::string& session, const std::string& prompt,

@@ -55,6 +55,11 @@ void copyText(HWND window, const std::string& s) {
     if (memory) GlobalFree(memory);
 }
 
+void openLink(HWND window, const std::string& address) {
+    if (address.starts_with("https://") || address.starts_with("http://"))
+        ShellExecuteW(window, L"open", widen(address).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 void fetch(HWND window, Kind kind, const wchar_t* method, const wchar_t* path,
            std::string body, std::string tag) {
     std::thread([=] {
@@ -790,11 +795,6 @@ void openTerminal(HWND window, const std::string& folder) {
     ShellExecuteW(window, L"open", program.c_str(), L"-NoLogo", widen(folder).c_str(), SW_SHOWNORMAL);
 }
 
-void openLink(HWND window, const std::string& address) {
-    if (address.starts_with("https://") || address.starts_with("http://"))
-        ShellExecuteW(window, L"open", widen(address).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-}
-
 void showImport(HWND window, bool fromSettings) {
     ui::Model& model = state.model;
     model.screen = Screen::Import;
@@ -1146,9 +1146,15 @@ void act(HWND window, Action action, int arg) {
         case Action::FocusField:
             model.field = static_cast<ui::Field>(arg);
             model.boxes[arg].all = false;
+            if (model.field == ui::Field::Address) focusAddress();
             SetFocus(window);
             break;
         case Action::CloseMenu: break;
+        case Action::ToggleBrowser:
+        case Action::WebBack:
+        case Action::WebForward:
+        case Action::WebReload:
+        case Action::WebExternal: browserAction(window, action); break;
         case Action::ToggleTerminal: toggleTerminal(window); break;
         case Action::TerminalClose:
             endTerminal();
@@ -1198,8 +1204,12 @@ void act(HWND window, Action action, int arg) {
                               nullptr, SW_SHOWNORMAL);
             break;
         case Action::OpenLink:  // Web pages only: anything else could start a program.
-            if (arg >= 0 && arg < static_cast<int>(state.frame.links.size()))
-                openLink(window, state.frame.links[arg]);
+            if (arg >= 0 && arg < static_cast<int>(state.frame.links.size())) {
+                // Ctrl+click goes to the user's own browser instead.
+                const std::string address = state.frame.links[arg];
+                if (GetKeyState(VK_CONTROL) < 0) openLink(window, address);
+                else openInBrowser(window, address);
+            }
             break;
         case Action::Stop:
             if (state.run.active) {

@@ -102,6 +102,8 @@ constexpr const char* kPlaceholder = "Ask anything. @ files, $ skills, / command
 
 void drawMain(View& view, float width, float height);
 void drawDiff(View& view, const SkRect& area);
+void drawBrowser(View& view, const SkRect& area);
+void drawPane(View& view, const SkRect& area);  // The tabs, then whichever is chosen.
 void drawTerminal(View& view, const SkRect& area);
 // One character, from another font when the code font lacks it.
 void glyph(SkCanvas& canvas, char32_t ch, float x, float baseline, float size, SkColor color);

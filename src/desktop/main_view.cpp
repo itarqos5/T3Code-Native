@@ -209,8 +209,9 @@ void header(View& view, float left, float width) {
     // The window's buttons sit at the right end of this row.
     const float end = width - 3 * kCaptionButtonWidth;
     view.iconButton(end - 40, 12, kRightPanel, Action::TogglePanel, model.panelOpen);
-    view.iconButton(end - 74, 12, kDiff, Action::ToggleDiff, model.pane == Pane::Diff);
-    view.iconButton(end - 108, 12, kTerminal, Action::ToggleTerminal, model.terminalOpen);
+    view.iconButton(end - 74, 12, kGlobe, Action::ToggleBrowser, model.pane == Pane::Browser);
+    view.iconButton(end - 108, 12, kDiff, Action::ToggleDiff, model.pane == Pane::Diff);
+    view.iconButton(end - 142, 12, kTerminal, Action::ToggleTerminal, model.terminalOpen);
 
     const int index = shownProject(model);
     if (index < 0) {
@@ -221,12 +222,12 @@ void header(View& view, float left, float width) {
     badge(canvas, project.name, x, 18);
     const std::string name = fit(project.name, font(14, true), 220);
     text(canvas, name, x + 26, 31, font(14, true), colors().muted);
-    if (model.thread >= 0) view.iconButton(end - 142, 12, kArchive, Action::Archive);
+    if (model.thread >= 0) view.iconButton(end - 176, 12, kArchive, Action::Archive);
     const float slash = x + 38 + textWidth(name, font(14, true));
     text(canvas, "/", slash, 31, font(14), colors().dim);
     const SkFont title = font(14, true);
     const std::string current = model.thread >= 0 ? model.threads[model.thread].title : "New thread";
-    text(canvas, fit(current, title, end - slash - 178), slash + 18, 31, title, colors().text);
+    text(canvas, fit(current, title, end - slash - 212), slash + 18, 31, title, colors().text);
 }
 
 void panel(View& view, float x, float y) {
@@ -535,13 +536,14 @@ void drawMain(View& view, float width, float height) {
             canvas.drawRect(SkRect::MakeLTRB(left - 2, 0, left, height), fill(colors().accent));
     }
     // A pane beside the chat takes about half; in a narrow window it takes all of it.
-    const bool paned = !model.pageShown() && model.pane != Pane::None && shownProject(model) >= 0;
+    const bool paned = !model.pageShown() && model.pane != Pane::None &&
+                       (model.pane == Pane::Browser || shownProject(model) >= 0);
     float paneWidth = paned ? std::clamp((width - left) * 0.48f, 380.0f, 780.0f) : 0;
     if (paned && width - left - paneWidth < 420) paneWidth = width - left;
     const bool covered = paned && paneWidth >= width - left;
     header(view, left, width);
     if (paned) {
-        drawDiff(view, SkRect::MakeLTRB(width - paneWidth, kHeaderHeight, width, height));
+        drawPane(view, SkRect::MakeLTRB(width - paneWidth, kHeaderHeight, width, height));
         if (covered) return;
         width -= paneWidth;
     }
