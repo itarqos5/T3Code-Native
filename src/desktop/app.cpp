@@ -1,0 +1,1524 @@
+// What the app does: settings, talking to the backend, and every button.
+
+#include "app.h"
+#include "attach.h"
+
+#include <map>
+
+#include <chrono>
+
+#include "chat.h"
+
+#include <objbase.h>
+#include <psapi.h>
+#include <shellapi.h>
+#include <shobjidl.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <thread>
+
+#include "client.h"
+#include "draw.h"
+#include "editor.h"
+
+namespace app {
+
+State state;
+
+namespace {
+
+namespace fs = std::filesystem;
+using ui::Action;
+using ui::Screen;
+
+constexpr UINT kPollMs = 2000;
+constexpr ULONGLONG kLoginTimeoutMs = 5 * 60 * 1000;
+constexpr const char* kProviderIds[] = {"claude", "codex"};
+
+// ---- Text ----
+
+std::wstring widen(const std::string& s) {
+    const int length = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring out(length, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), length);
+    return out;
+}
+
+std::string narrow(const wchar_t* s) {
+    const int length = WideCharToMultiByte(CP_UTF8, 0, s, -1, nullptr, 0, nullptr, nullptr);
+    std::string out(length > 0 ? length - 1 : 0, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s, -1, out.data(), length, nullptr, nullptr);
+    return out;
+}
+
+// ---- Settings on disk ----
+
+fs::path dataFolder() {
+    wchar_t buffer[MAX_PATH];
+    DWORD length = GetEnvironmentVariableW(L"T3N_DATA_DIR", buffer, MAX_PATH);
+    if (length && length < MAX_PATH) return buffer;
+    length = GetEnvironmentVariableW(L"APPDATA", buffer, MAX_PATH);
+    return fs::path(buffer, buffer + (length < MAX_PATH ? length : 0)) / "T3Native";
+}
+
+// Every saved on/off and number preference, listed once for loading and saving.
+struct Flag {
+    const char* key;
+    bool* value;
+};
+struct Number {
+    const char* key;
+    int* value;
+    int most;
+};
+
+std::vector<Flag> flags() {
+    ui::Model& m = state.model;
+    return {{"sidebar", &m.sidebarOpen}, {"panel", &m.panelOpen}, {"confirmRemove", &m.confirmRemove},
+            {"wideChat", &m.wideChat}, {"allProjects", &m.allProjects}, {"animations", &m.animations},
+            {"snow", &m.snow}, {"showTools", &m.showTools}, {"flash", &m.flash}, {"sound", &m.sound},
+            {"claudeEnabled", &m.enabled[0]}, {"codexEnabled", &m.enabled[1]}};
+}
+
+std::vector<Number> numbers() {
+    ui::Model& m = state.model;
+    return {{"accent", &m.accent, ui::kThemes - 1}, {"uiScale", &m.uiScale, 3},
+            {"textSize", &m.textSize, 3}, {"sendKey", &m.sendKey, 1},
+            {"provider", &m.provider, 1}, {"access", &m.access, 2}};
+}
+
+void saveSettings() {
+    std::error_code error;
+    fs::create_directories(dataFolder(), error);
+    ui::Model& m = state.model;
+    const char* themes[] = {"system", "dark", "light"};
+    json::Value value = json::Value::object();
+    value.set("onboarded", state.onboarded).set("theme", themes[static_cast<int>(m.theme)]);
+    for (const Flag& flag : flags()) value.set(flag.key, *flag.value);
+    for (const Number& number : numbers()) value.set(number.key, *number.value);
+    for (int i = 0; i < ui::kProviderCount; ++i) {
+        const std::string id = kProviderIds[i];
+        value.set(id + "Model", m.chosenModel[i]).set(id + "Effort", m.effort[i]);
+        value.set(id + "Command", m.command[i]);  // The backend reads this one.
+    }
+    json::Value archived = json::Value::array();
+    for (const std::string& key : m.archived) archived.add(key);
+    value.set("archived", std::move(archived));
+    std::ofstream(dataFolder() / "settings.json", std::ios::binary | std::ios::trunc)
+        << json::dump(value);
+}
+
+// ---- Backend ----
+
+// Asks on a worker thread, so the window never freezes.
+void fetch(HWND window, Kind kind, const wchar_t* method, const wchar_t* path,
+           std::string body = {}, std::string tag = {}) {
+    std::thread([=] {
+        client::ensureBackend();
+        auto reply = std::make_unique<Reply>(Reply{kind, tag, 0, {}});
+        for (int attempt = 0; attempt < 20; ++attempt) {
+            reply->status = client::request(method, path, &reply->body, body);
+            if (reply->status != 0) break;
+            Sleep(50);  // The backend is still starting.
+        }
+        if (PostMessageW(window, kReplyMessage, 0, reinterpret_cast<LPARAM>(reply.get())))
+            reply.release();
+    }).detach();
+}
+
+void post(const wchar_t* path, std::string body = {}) {
+    std::thread([path = std::wstring(path), body] {
+        client::ensureBackend();
+        client::request(L"POST", path.c_str(), nullptr, body);
+    }).detach();
+}
+
+void fetchAccounts(HWND window) {
+    if (state.fetching) return;
+    state.fetching = true;
+    fetch(window, Kind::Accounts, L"GET", L"/providers");
+}
+
+void detect(HWND window) {
+    state.model.error.clear();
+    for (ui::Account& account : state.model.accounts)
+        if (account.status != ui::Status::SigningIn) account = {ui::Status::Checking, {}};
+    fetchAccounts(window);
+}
+
+void stopWaiting(HWND window) {
+    for (const ui::Account& account : state.model.accounts)
+        if (account.status == ui::Status::SigningIn) return;
+    KillTimer(window, kLoginTimer);
+}
+
+void onAccounts(HWND window, const Reply& reply) {
+    state.fetching = false;
+    const json::Value answer = json::parse(reply.body);
+    for (int i = 0; i < ui::kProviderCount; ++i) {
+        ui::Account& account = state.model.accounts[i];
+        const bool waiting = account.status == ui::Status::SigningIn;
+        if (reply.status != 200) {
+            if (!waiting) account = {};
+            continue;
+        }
+        const json::Value& value = answer[kProviderIds[i]];
+        const ui::Status status = !value["installed"].truth()  ? ui::Status::NotInstalled
+                                  : value["connected"].truth() ? ui::Status::Connected
+                                                               : ui::Status::SignedOut;
+        if (waiting) {
+            // The browser step is over when the sign-in program has exited.
+            if (value["signingIn"].truth()) continue;
+            state.expired[i] = false;
+        }
+        account = {status, value["detail"].str()};
+        if (state.expired[i] && status == ui::Status::Connected)
+            account = {ui::Status::SignedOut, "Your sign-in expired"};
+    }
+    stopWaiting(window);
+}
+
+void signIn(HWND window, int provider) {
+    ui::Account& account = state.model.accounts[provider];
+    const std::wstring base = provider == ui::kClaude ? L"/providers/claude/" : L"/providers/codex/";
+    if (account.status == ui::Status::SigningIn) {  // The button reads "Cancel".
+        account = {ui::Status::SignedOut, {}};
+        post((base + L"cancel").c_str());
+        stopWaiting(window);
+        return;
+    }
+    account = {ui::Status::SigningIn, {}};
+    state.loginDeadline[provider] = GetTickCount64() + kLoginTimeoutMs;
+    post((base + L"login").c_str());
+    SetTimer(window, kLoginTimer, kPollMs, nullptr);
+}
+
+// ---- Library ----
+
+std::string keyOf(const ui::Thread& thread) { return thread.source + thread.id; }
+
+// A thread the tool never created, for example because sending failed.
+bool standIn(const ui::Thread& thread) { return thread.id.starts_with("new-"); }
+
+// The branch a folder has checked out, read straight from git's files.
+std::string gitBranch(const std::string& folder) {
+    fs::path git = fs::path(widen(folder)) / ".git";
+    std::error_code error;
+    const auto firstLine = [](const fs::path& path) {
+        std::ifstream file(path);
+        std::string line;
+        std::getline(file, line);
+        return line;
+    };
+    if (fs::is_regular_file(git, error)) {  // A worktree points to the real folder.
+        const std::string link = firstLine(git);
+        if (!link.starts_with("gitdir: ")) return {};
+        git = git.parent_path() / fs::path(widen(link.substr(8)));
+    }
+    const std::string head = firstLine(git / "HEAD");
+    if (head.starts_with("ref: refs/heads/")) return head.substr(16);
+    return head.substr(0, 8);
+}
+
+void updateBranch() {
+    const int index = ui::shownProject(state.model);
+    state.model.branch = index < 0 ? std::string() : gitBranch(state.model.projects[index].path);
+    state.model.added = state.model.removed = -1;
+}
+
+void releaseVoice() {
+    json::Value body = json::Value::object();
+    body.set("run", state.dictation.id);
+    post(L"/voice/stop", json::dump(body));
+}
+
+void cancelVoice() {
+    if (state.dictation.id.empty()) return;
+    releaseVoice();
+    state.dictation = {};
+    state.model.voice = ui::Voice::Off;
+}
+
+// Streams one of the backend's line-by-line answers to the window.
+void listen(HWND window, const wchar_t* path, std::string request, std::string id, Kind each,
+            Kind last) {
+    std::thread([=] {
+        client::ensureBackend();
+        const auto deliver = [window, &id](Kind kind, const std::string& data) {
+            auto reply = std::make_unique<Reply>(Reply{kind, id, 200, data});
+            if (PostMessageW(window, kReplyMessage, 0, reinterpret_cast<LPARAM>(reply.get())))
+                reply.release();
+        };
+        client::stream(path, request, [&](const std::string& line) { deliver(each, line); });
+        deliver(last, {});
+    }).detach();
+}
+
+void toggleVoice(HWND window) {
+    ui::Model& model = state.model;
+    if (!state.dictation.id.empty()) {  // Second click: let go, then take the last words.
+        releaseVoice();
+        model.voice = ui::Voice::Finishing;
+        return;
+    }
+    if (ui::composerProvider(model) != ui::kClaude) {
+        model.error = "Codex voice isn't built yet. Win+H dictates with Windows.";
+        return;
+    }
+    const bool trust = state.dictation.askedTrust;
+    state.dictation = {};
+    state.dictation.id = "v" + std::to_string(GetTickCount64());
+    state.dictation.before = editor::text();
+    model.voice = ui::Voice::Starting;
+    json::Value body = json::Value::object();
+    body.set("run", state.dictation.id).set("trust", trust);
+    listen(window, L"/voice", json::dump(body), state.dictation.id, Kind::Heard, Kind::Silent);
+}
+
+void onVoice(const Reply& reply) {
+    if (reply.tag != state.dictation.id) return;
+    ui::Model& model = state.model;
+    const json::Value event = json::parse(reply.body);
+    const std::string& type = event["type"].str();
+    if (reply.kind == Kind::Silent || type == "done") {
+        const bool asked = state.dictation.askedTrust;
+        state.dictation = {};
+        state.dictation.askedTrust = asked;
+        model.voice = ui::Voice::Off;
+    } else if (type == "trust") {
+        state.dictation.askedTrust = true;
+        model.error = "Claude asks to trust its empty voice folder. Click the mic again to allow.";
+    } else if (type == "listening") {
+        if (model.voice == ui::Voice::Starting) model.voice = ui::Voice::Listening;
+    } else if (type == "error") {
+        model.error = event["text"].str();
+    } else if (type == "text" && !event["text"].str().empty()) {
+        std::string before = state.dictation.before;
+        if (!before.empty() && before.back() != ' ' && before.back() != '\n') before += ' ';
+        editor::set(before + event["text"].str());
+    }
+}
+
+std::string changesFor;  // The folder the line counts on screen belong to.
+
+void requestChanges(HWND window) {
+    ui::Model& model = state.model;
+    const int index = ui::shownProject(model);
+    if (index < 0 || model.branch.empty()) return;
+    const std::string& path = model.projects[index].path;
+    if (path == changesFor && model.added >= 0) return;
+    changesFor = path;
+    json::Value body = json::Value::object();
+    body.set("path", path);
+    fetch(window, Kind::Changes, L"POST", L"/changes", json::dump(body), path);
+}
+
+void clearDraft() {
+    state.model.attachments.clear();
+    cancelVoice();
+    editor::clear();
+    state.model.draft.clear();
+    state.model.draftLines = 1;
+}
+
+// T3 Code threads that can be continued in the tool they ran in.
+std::map<std::string, std::pair<int, std::string>> resumable;
+std::set<std::string> addedThreads, addedProjects;  // Rows shown only while their session runs.
+
+std::string lowered(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+// Makes every running session a thread at the top of the sidebar.
+void mergeLive() {
+    ui::Model& model = state.model;
+    const std::string open = model.thread >= 0 ? keyOf(model.threads[model.thread]) : "";
+    const auto pathOf = [&](int index) {
+        return index >= 0 && index < static_cast<int>(model.projects.size()) ? model.projects[index].path
+                                                                              : std::string();
+    };
+    const std::string filter = pathOf(model.project);
+
+    // Forget rows added for sessions that have since ended, unless one is being read.
+    std::erase_if(model.threads, [&](const ui::Thread& t) {
+        return addedThreads.count(t.id) && keyOf(t) != open && !ui::liveOf(model, t);
+    });
+    std::vector<ui::Thread> first;
+    for (const ui::Live& live : model.live) {
+        auto row = std::find_if(model.threads.begin(), model.threads.end(), [&](const ui::Thread& t) {
+            return t.id == live.id && (t.source == "claude" || t.source == "claude-app");
+        });
+        if (row != model.threads.end()) {
+            first.push_back(std::move(*row));
+            model.threads.erase(row);
+            continue;
+        }
+        auto project = std::find_if(model.projects.begin(), model.projects.end(),
+                                    [&](const ui::Project& p) { return lowered(p.path) == lowered(live.cwd); });
+        if (project == model.projects.end()) {
+            model.projects.push_back({live.cwd, live.cwd.substr(live.cwd.find_last_of('\\') + 1)});
+            addedProjects.insert(live.cwd);
+            project = model.projects.end() - 1;
+        }
+        addedThreads.insert(live.id);
+        first.push_back({"claude", live.id, live.name.empty() ? "Claude Code session" : live.name,
+                         project->path, "", 0});
+    }
+    model.threads.insert(model.threads.begin(), first.begin(), first.end());
+
+    model.thread = model.project = -1;
+    for (size_t i = 0; i < model.threads.size(); ++i)
+        if (keyOf(model.threads[i]) == open) model.thread = static_cast<int>(i);
+    for (size_t i = 0; i < model.projects.size(); ++i)
+        if (model.projects[i].path == filter) model.project = static_cast<int>(i);
+}
+
+void fetchMessages(HWND window, const ui::Thread& thread, Kind kind) {
+    json::Value body = json::Value::object();
+    body.set("source", thread.source).set("id", thread.id);
+    fetch(window, kind, L"POST", L"/messages", json::dump(body), keyOf(thread));
+}
+
+// Reads the open session again when its conversation has grown.
+void followLive(HWND window) {
+    const ui::Live* live = ui::liveShown(state.model);
+    if (!live || state.readingLive || state.model.messagesLoading) return;
+    if (state.liveOpen == live->id && state.liveRead == live->written) return;
+    state.liveOpen = live->id;
+    state.liveRead = live->written;
+    state.readingLive = true;
+    fetchMessages(window, state.model.threads[state.model.thread], Kind::LiveMessages);
+}
+
+// Picks out of a session's screen what the chat shows: its status line, or the question it asks
+// and the numbered answers. True when that changed.
+bool readActivity(const json::Value& screen, bool asking, const std::string& id) {
+    std::vector<std::string> rows;
+    for (const json::Value& row : screen["rows"].items) {
+        std::string line;
+        for (const json::Value& part : row.items)
+            if (!part.items.empty()) line += part.items[0].str();
+        rows.push_back(std::move(line));
+    }
+    // Without the frame some questions are drawn in.
+    const auto bare = [](std::string line) {
+        for (const char* mark : {"\xE2\x94\x82", "\xE2\x9D\xAF"})
+            for (size_t at; (at = line.find(mark)) != std::string::npos;) line.replace(at, 3, " ");
+        line.erase(0, line.find_first_not_of(' '));
+        line.erase(line.find_last_not_of(' ') + 1);
+        return line;
+    };
+    const auto rule = [](const std::string& line) { return line.find("\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80") != std::string::npos; };
+
+    std::string activity;
+    std::vector<std::string> question;
+    std::vector<std::pair<std::string, std::string>> answers;
+    if (asking) {
+        size_t first = rows.size();
+        for (size_t i = rows.size(); i-- > 0;) {  // The last list numbered from 1.
+            const std::string line = bare(rows[i]);
+            if (line.size() > 3 && line[0] >= '1' && line[0] <= '9' && line[1] == '.' && line[2] == ' ') {
+                answers.insert(answers.begin(), {line.substr(0, 1), line.substr(3)});
+                first = i;
+                if (line[0] == '1') break;
+            }
+        }
+        if (!answers.empty() && answers.front().first != "1") answers.clear();
+        for (size_t i = first; !answers.empty() && i-- > 0 && question.size() < 8;) {
+            if (rule(rows[i])) break;
+            const std::string line = bare(rows[i]);
+            bool drawing = true;  // Only spaces and box lines (U+2500 to U+257F).
+            for (size_t at = 0; at < line.size() && drawing; ++at) {
+                if (line[at] == ' ') continue;
+                drawing = at + 2 < line.size() && line[at] == '\xE2' &&
+                          (line[at + 1] == '\x94' || line[at + 1] == '\x95');
+                at += 2;
+            }
+            if (!drawing) question.insert(question.begin(), line);
+        }
+    } else {  // Such as "* Puttering... (10m 30s - 11.3k tokens)".
+        for (size_t i = rows.size(); i-- > 0;) {
+            const size_t dots = rows[i].find("\xE2\x80\xA6");
+            const size_t open = rows[i].find('(', dots == std::string::npos ? 0 : dots);
+            if (dots == std::string::npos || open == std::string::npos || dots > 60) continue;
+            const size_t word = rows[i].find(' ');
+            if (word == std::string::npos || word > 6 || word >= dots) continue;  // A spinner, then a word.
+            activity = bare(rows[i].substr(word + 1));
+            break;
+        }
+    }
+    ui::Model& model = state.model;
+    if (model.activityOf == id && model.activity == activity && model.question == question &&
+        model.answers == answers)
+        return false;
+    model.activityOf = id;
+    model.activity = std::move(activity);
+    model.question = std::move(question);
+    model.answers = std::move(answers);
+    return true;
+}
+
+// Sends a key the user chose to the viewed session.
+void pressKey(HWND window, const std::string& key, const std::string& label) {
+    const ui::Live* session = ui::liveShown(state.model);
+    if (!session) return;
+    json::Value body = json::Value::object();
+    body.set("id", session->id).set("key", key).set("label", label);
+    state.model.error.clear();
+    fetch(window, Kind::Typed, L"POST", L"/live/key", json::dump(body), "\x01");  // Keeps the draft.
+}
+
+void setMessages(const json::Value& answer) {
+    ui::Model& model = state.model;
+    model.messages.clear();
+    for (const json::Value& m : answer["messages"].items) {
+        const std::string& role = m["role"].str();
+        model.messages.push_back({role == "user"   ? ui::Role::User
+                                  : role == "tool" ? ui::Role::Tool
+                                                   : ui::Role::Assistant,
+                                  m["text"].str(), m["time"].integer()});
+    }
+}
+
+void openThread(HWND window, int index) {
+    ui::Model& model = state.model;
+    model.thread = index;
+    model.newThread = index < 0;  // With nothing open, the screen offers a new thread.
+    model.messages.clear();
+    ++model.messagesVersion;
+    model.openWork.clear();
+    model.selectFrom = model.selectTo = {};
+    state.liveOpen.clear();
+    model.chatScroll = 0;
+    model.messagesLoading = false;
+    clearDraft();
+    updateBranch();
+    if (index < 0) return;
+    const ui::Thread& thread = model.threads[index];
+    if (state.run.active && state.run.key == keyOf(thread)) {  // Still streaming.
+        model.messages = state.run.conversation;
+        return;
+    }
+    if (standIn(thread)) return;
+    model.messagesLoading = true;
+    if (const ui::Live* live = ui::liveOf(model, thread))
+        state.liveOpen = live->id, state.liveRead = live->written;
+    fetchMessages(window, thread, Kind::Messages);
+}
+
+void setLibrary(HWND window, const json::Value& library) {
+    ui::Model& model = state.model;
+    const std::string filter = model.project >= 0 && model.project < static_cast<int>(model.projects.size())
+                                   ? model.projects[model.project].path
+                                   : "";
+    const std::string open = model.thread >= 0 ? keyOf(model.threads[model.thread]) : "";
+
+    model.projects.clear();
+    for (const json::Value& p : library["projects"].items)
+        model.projects.push_back({p["path"].str(), p["name"].str()});
+    model.threads.clear();
+    for (const json::Value& t : library["threads"].items)
+        model.threads.push_back({t["source"].str(), t["id"].str(), t["title"].str(),
+                                 t["project"].str(), t["branch"].str(), t["updated"].integer()});
+
+    // Keep what was selected, if it is still there.
+    model.project = model.thread = -1;
+    model.pendingRemove = -1;
+    for (size_t i = 0; i < model.projects.size(); ++i)
+        if (model.projects[i].path == filter) model.project = static_cast<int>(i);
+    for (size_t i = 0; i < model.threads.size(); ++i)
+        if (keyOf(model.threads[i]) == open) model.thread = static_cast<int>(i);
+    addedThreads.clear();
+    addedProjects.clear();
+    mergeLive();
+    for (size_t i = 0; i < model.threads.size(); ++i)
+        if (keyOf(model.threads[i]) == open) model.thread = static_cast<int>(i);
+    model.newThread = model.thread < 0;
+    if (model.thread < 0 && !open.empty()) openThread(window, -1);
+    updateBranch();
+}
+
+// ---- Sending ----
+
+bool viewingRun() {
+    const ui::Model& model = state.model;
+    return state.run.active && model.thread >= 0 && keyOf(model.threads[model.thread]) == state.run.key;
+}
+
+// Adds one streamed event to a conversation.
+long long nowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
+void apply(std::vector<ui::Message>& list, const std::string& type, const std::string& text,
+           bool& breakNext) {
+    if (type == "text") {
+        if (breakNext || list.empty() || list.back().role != ui::Role::Assistant)
+            list.push_back({ui::Role::Assistant, {}});
+        list.back().text += text;
+        list.back().at = nowMs();
+        breakNext = false;
+    } else if (type == "break") {
+        breakNext = true;
+    } else if (type == "tool") {
+        list.push_back({ui::Role::Tool, text, nowMs()});
+    } else if (type == "error") {
+        list.push_back({ui::Role::Error, text});
+    }
+}
+
+void addToRun(const std::string& type, const std::string& text) {
+    bool breakNext = state.run.breakNext;
+    if (viewingRun()) {
+        bool copy = breakNext;
+        apply(state.model.messages, type, text, copy);
+    }
+    apply(state.run.conversation, type, text, breakNext);
+    state.run.breakNext = breakNext;
+}
+
+void finishRun(HWND window) {
+    if (!state.run.active) return;
+    state.run.active = false;
+    state.run.conversation.clear();
+    changesFor.clear();  // The reply may have edited files.
+    // Without a real thread there is nothing new to list, and listing would hide the error.
+    const bool created = state.run.key.find("new-") == std::string::npos;
+    KillTimer(window, kRunTimer);
+    if (GetForegroundWindow() != window) {
+        if (state.model.flash) {
+            FLASHWINFO flash{sizeof(flash), window, FLASHW_TRAY | FLASHW_TIMERNOFG, 3, 0};
+            FlashWindowEx(&flash);
+        }
+    }
+    if (state.model.sound) MessageBeep(MB_OK);
+    if (created) fetch(window, Kind::Library, L"GET", L"/library");  // New order and title.
+}
+
+void onEvent(HWND window, const Reply& reply) {
+    if (!state.run.active || reply.tag != state.run.id) return;
+    const json::Value event = json::parse(reply.body);
+    const std::string& type = event["type"].str();
+    const std::string& text = event["text"].str();
+    ui::Model& model = state.model;
+
+    if (type == "session") {  // Now the thread has its real id.
+        const std::string source = kProviderIds[state.run.provider];
+        const bool viewing = viewingRun();
+        if (state.run.kept) {  // A reply stays in the thread it was written in.
+            if (!state.run.key.starts_with("claude") && !state.run.key.starts_with("codex"))
+                resumable[state.run.key] = {state.run.provider, event["id"].str()};
+            return;
+        }
+        for (ui::Thread& thread : model.threads) {
+            if (keyOf(thread) != state.run.key) continue;
+            thread.source = source;
+            thread.id = event["id"].str();
+            break;
+        }
+        state.run.key = source + event["id"].str();
+        if (viewing) updateBranch();
+    } else if (type == "done") {
+        finishRun(window);
+    } else {
+        if (type == "error" && (text.find("sign in again") != std::string::npos ||
+                                text.find("revoked") != std::string::npos ||
+                                text.find("401") != std::string::npos)) {
+            state.expired[state.run.provider] = true;
+            model.accounts[state.run.provider] = {ui::Status::SignedOut, "Your sign-in expired"};
+            addToRun("error", text + "\nUse Settings, then Providers, then Sign in.");
+            return;
+        }
+        addToRun(type, text);
+    }
+}
+
+// ---- Actions ----
+
+void sendPath(HWND window, const wchar_t* route, const std::string& path) {
+    json::Value body = json::Value::object();
+    body.set("path", path);
+    fetch(window, Kind::Library, L"POST", route, json::dump(body));
+}
+
+enum class Pick { Folder, Program, File };
+
+// The Windows picker.
+std::string pick(HWND owner, Pick kind) {
+    const bool folder = kind == Pick::Folder;
+    std::string result;
+    IFileOpenDialog* dialog = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&dialog))))
+        return result;
+    DWORD options = 0;
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_FORCEFILESYSTEM | (folder ? FOS_PICKFOLDERS : 0));
+    if (kind == Pick::Program) {
+        const COMDLG_FILTERSPEC programs{L"Programs", L"*.exe;*.cmd"};
+        dialog->SetFileTypes(1, &programs);
+    }
+    IShellItem* item = nullptr;
+    if (SUCCEEDED(dialog->Show(owner)) && SUCCEEDED(dialog->GetResult(&item))) {
+        PWSTR path = nullptr;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+            result = narrow(path);
+            CoTaskMemFree(path);
+        }
+        item->Release();
+    }
+    dialog->Release();
+    return result;
+}
+
+// Adds files to the message, saying so when one can't be taken.
+void addFiles(const std::vector<fs::path>& files) {
+    for (const fs::path& file : files) {
+        const std::string copy = attach::add(dataFolder(), file);
+        if (copy.empty()) state.model.error = "Folders and files over 20 MB can't be attached.";
+        else if (state.model.attachments.size() < 20) state.model.attachments.push_back(copy);
+    }
+}
+
+std::vector<fs::path> pickFiles(HWND owner) {
+    std::vector<fs::path> files;
+    IFileOpenDialog* dialog = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&dialog))))
+        return files;
+    DWORD options = 0;
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT);
+    IShellItemArray* items = nullptr;
+    if (SUCCEEDED(dialog->Show(owner)) && SUCCEEDED(dialog->GetResults(&items))) {
+        DWORD count = 0;
+        items->GetCount(&count);
+        for (DWORD i = 0; i < count; ++i) {
+            IShellItem* item = nullptr;
+            PWSTR path = nullptr;
+            if (FAILED(items->GetItemAt(i, &item))) continue;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                files.emplace_back(path);
+                CoTaskMemFree(path);
+            }
+            item->Release();
+        }
+        items->Release();
+    }
+    dialog->Release();
+    return files;
+}
+
+void openTerminal(HWND window, const std::string& folder) {
+    wchar_t shell[MAX_PATH];
+    if (!GetSystemDirectoryW(shell, MAX_PATH)) return;
+    const std::wstring program = std::wstring(shell) + L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+    // The folder is passed as the working directory, never as part of a command.
+    ShellExecuteW(window, L"open", program.c_str(), L"-NoLogo", widen(folder).c_str(), SW_SHOWNORMAL);
+}
+
+void copyText(HWND window, const std::string& s) {
+    const std::wstring wide = widen(s);
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (wide.size() + 1) * sizeof(wchar_t));
+    if (!memory) return;
+    void* target = GlobalLock(memory);
+    memcpy(target, wide.c_str(), (wide.size() + 1) * sizeof(wchar_t));
+    GlobalUnlock(memory);
+    if (OpenClipboard(window)) {
+        EmptyClipboard();
+        if (SetClipboardData(CF_UNICODETEXT, memory)) memory = nullptr;
+        CloseClipboard();
+    }
+    if (memory) GlobalFree(memory);
+}
+
+void showImport(HWND window, bool fromSettings) {
+    ui::Model& model = state.model;
+    model.screen = Screen::Import;
+    model.importFromSettings = fromSettings;
+    model.sourcesLoading = true;
+    model.sources.clear();
+    fetch(window, Kind::Sources, L"GET", L"/sources");
+}
+
+void finishSetup() {
+    state.onboarded = true;
+    state.model.screen = state.model.importFromSettings ? Screen::Settings : Screen::Main;
+    state.model.pageScroll = 0;
+    saveSettings();
+}
+
+std::string megabytes(SIZE_T bytes) {
+    char text[32];
+    snprintf(text, sizeof(text), "%.1f MB", bytes / 1048576.0);
+    return text;
+}
+
+// The facts the app knows itself; the backend adds its own.
+void refreshDiagnostics(HWND window) {
+    auto& facts = state.model.diagnostics;
+    facts.clear();
+    PROCESS_MEMORY_COUNTERS_EX memory{sizeof(memory)};
+    if (GetProcessMemoryInfo(GetCurrentProcess(),
+                             reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory))) {
+        facts.push_back({"mem:App", megabytes(memory.WorkingSetSize)});
+        facts.push_back({"mem:App, private", megabytes(memory.PrivateUsage)});
+    }
+    int repositories = 0;
+    for (const ui::Project& project : state.model.projects) {
+        if (const std::string branch = gitBranch(project.path); !branch.empty()) {
+            facts.push_back({"repo:" + project.name, branch});
+            if (++repositories == 12) break;
+        }
+    }
+    fetch(window, Kind::Diagnostics, L"GET", L"/diagnostics");
+}
+
+void startNewThread(HWND window) {
+    ui::Model& model = state.model;
+    int project = ui::shownProject(model);
+    if (project < 0 && !model.projects.empty()) project = 0;
+    if (project < 0) return;
+    openThread(window, -1);
+    model.project = project;
+    model.newThread = true;
+    model.screen = Screen::Main;
+    updateBranch();
+}
+
+void pickMenu(HWND window, ui::Menu menu, int index) {
+    ui::Model& model = state.model;
+    const ui::MenuList list = ui::menuList(model, menu);
+    if (index < 0 || index >= static_cast<int>(list.labels.size())) return;
+    constexpr const char* kEfforts[] = {"", "low", "medium", "high", "xhigh", "max"};
+    const int provider = ui::composerProvider(model);
+    const auto setModel = [&](int which) { model.chosenModel[which] = model.models[which][index].id; };
+    switch (menu) {
+        case ui::Menu::Provider: model.provider = index; break;
+        case ui::Menu::Model: {  // The row's provider and its place in that provider's models.
+            if (index >= list.split) {  // The two rows that lead on to another list.
+                model.menu = index == list.split ? ui::Menu::Effort : ui::Menu::Access;
+                break;
+            }
+            const int chosen = list.logos[index];
+            int at = index;
+            for (int p = 0; p < chosen; ++p)
+                if (!ui::continuable(model)) at -= static_cast<int>(model.models[p].size());
+            model.chosenModel[chosen] = model.models[chosen][at].id;
+            if (!ui::continuable(model)) model.provider = chosen;
+            break;
+        }
+        case ui::Menu::Effort: model.effort[provider] = kEfforts[index]; break;
+        case ui::Menu::Access: model.access = index; break;
+        case ui::Menu::SendKey:
+            model.sendKey = index;
+            editor::setSendWithControl(index == 1);
+            break;
+        case ui::Menu::UiScale: model.uiScale = index; break;
+        case ui::Menu::TextSize: model.textSize = index; break;
+        case ui::Menu::ClaudeModel: setModel(ui::kClaude); break;
+        case ui::Menu::CodexModel: setModel(ui::kCodex); break;
+        case ui::Menu::ClaudeEffort: model.effort[ui::kClaude] = kEfforts[index]; break;
+        case ui::Menu::CodexEffort: model.effort[ui::kCodex] = kEfforts[index]; break;
+        case ui::Menu::None: break;
+    }
+    saveSettings();
+    redraw(window);
+}
+
+void act(HWND window, Action action, int arg) {
+    ui::Model& model = state.model;
+    model.error.clear();
+    if (action != Action::RemoveProject) model.pendingRemove = -1;
+    const bool knownProject = arg >= 0 && arg < static_cast<int>(model.projects.size());
+
+    switch (action) {
+        case Action::None: break;
+        case Action::SignInClaude: signIn(window, ui::kClaude); break;
+        case Action::SignInCodex: signIn(window, ui::kCodex); break;
+        case Action::Detect: detect(window); break;
+        case Action::Continue: showImport(window, false); break;
+        case Action::ToggleSource: model.sources[arg].selected = !model.sources[arg].selected; break;
+        case Action::Import: {
+            json::Value ids = json::Value::array();
+            for (const ui::Source& source : model.sources)
+                if (source.selected) ids.add(source.id);
+            json::Value body = json::Value::object();
+            body.set("sources", std::move(ids));
+            model.importing = true;
+            fetch(window, Kind::Imported, L"POST", L"/import", json::dump(body));
+            break;
+        }
+        case Action::SkipImport: finishSetup(); break;
+        case Action::ImportBack:
+            model.screen = model.importFromSettings ? Screen::Settings : Screen::Accounts;
+            break;
+        case Action::SelectProject:
+        case Action::AllProjects:
+            openThread(window, -1);
+            model.project = action == Action::AllProjects || !knownProject ? -1 : arg;
+            model.newThread = true;
+            model.screen = Screen::Main;
+            model.sidebarScroll = model.motion.sidebarScroll = 0;
+            updateBranch();
+            break;
+        case Action::ShowProjects:
+            model.allProjects = !model.allProjects;
+            saveSettings();
+            break;
+        case Action::SelectThread: openThread(window, arg); break;
+        case Action::NewThread: startNewThread(window); break;
+        case Action::Search: break;
+        case Action::ClearSearch: break;
+        case Action::Palette:
+        case Action::PaletteProjects:
+            model.searching = true;
+            model.pickingProject = action == Action::PaletteProjects;
+            model.search.clear();
+            model.searchAll = false;
+            model.paletteIndex = 0;
+            break;
+        case Action::ClosePalette: break;
+        case Action::ShowArchived:
+            model.screen = Screen::Settings;
+            model.settingsPage = 8;
+            model.pageScroll = 0;
+            break;
+        case Action::AddFolder:
+            if (const std::string path = pick(window, Pick::Folder); !path.empty())
+                sendPath(window, L"/projects/add", path);
+            break;
+        case Action::ToggleSidebar:
+            model.sidebarOpen = !model.sidebarOpen;
+            saveSettings();
+            break;
+        case Action::TogglePanel:
+            model.panelOpen = !model.panelOpen;
+            saveSettings();
+            break;
+        case Action::ToggleTheme:
+            model.theme = ui::colors().dark ? ui::Theme::Light : ui::Theme::Dark;
+            saveSettings();
+            applyTheme(window);
+            break;
+        case Action::SetTheme:
+            model.theme = static_cast<ui::Theme>(arg);
+            saveSettings();
+            applyTheme(window);
+            break;
+        case Action::SetAccent:
+            // Choosing Christmas brings the snow with it; leaving it takes the snow away.
+            if (arg == ui::kChristmas) model.snow = true;
+            else if (model.accent == ui::kChristmas) model.snow = false;
+            model.accent = arg;
+            saveSettings();
+            applyTheme(window);
+            updateSnow(window);
+            break;
+        case Action::OpenSettings:
+            model.screen = Screen::Settings;
+            model.pageScroll = 0;
+            refreshDiagnostics(window);
+            break;
+        case Action::CloseSettings: model.screen = Screen::Main; break;
+        case Action::SettingsPage:
+            model.settingsPage = arg;
+            model.pageScroll = 0;
+            refreshDiagnostics(window);
+            break;
+        case Action::Refresh: refreshDiagnostics(window); break;
+        case Action::ProviderTab: model.providerTab = arg; break;
+        case Action::ToggleSetting: {
+            bool* values[ui::kToggles] = {
+                &model.allProjects, &model.panelOpen, &model.wideChat, &model.confirmRemove,
+                &model.animations,  &model.snow,      &model.showTools, &model.flash,
+                &model.sound,       &model.enabled[0], &model.enabled[1]};
+            *values[arg] = !*values[arg];
+            saveSettings();
+            updateSnow(window);
+            break;
+        }
+        case Action::ResetDefaults:  // Preferences only; projects, threads and accounts stay.
+            model.theme = ui::Theme::System;
+            model.accent = 0;
+            model.uiScale = model.textSize = 1;
+            model.sendKey = 0;
+            model.access = 1;
+            editor::setSendWithControl(false);
+            model.sidebarOpen = model.panelOpen = model.confirmRemove = model.animations = true;
+            model.showTools = model.flash = model.enabled[0] = model.enabled[1] = true;
+            model.wideChat = model.allProjects = model.snow = model.sound = false;
+            saveSettings();
+            applyTheme(window);
+            updateSnow(window);
+            break;
+        case Action::OpenMenu: {
+            const auto menu = static_cast<ui::Menu>(arg);
+            model.menu = model.menu == menu ? ui::Menu::None : menu;
+            break;
+        }
+        case Action::PickMenu: {
+            const ui::Menu menu = model.menu;
+            model.menu = ui::Menu::None;
+            pickMenu(window, menu, arg);
+            break;
+        }
+        case Action::CloseMenu: break;  // Handled below, like every other click outside.
+        case Action::Send: sendMessage(window); break;
+        case Action::Voice: toggleVoice(window); break;
+        case Action::Attach:
+            addFiles(pickFiles(window));
+            break;
+        case Action::Answer:
+            if (arg < static_cast<int>(model.answers.size())) {
+                pressKey(window, model.answers[arg].first, model.answers[arg].second);
+                model.answers.clear();  // Not twice.
+            }
+            break;
+        case Action::Interrupt:
+            pressKey(window, "esc", "");
+            break;
+        case Action::RemoveAttachment:
+            if (arg < static_cast<int>(model.attachments.size()))
+                model.attachments.erase(model.attachments.begin() + arg);
+            break;
+        case Action::OpenImage:  // Only pictures: opening anything else could run it.
+            if (arg < static_cast<int>(state.frame.files.size()) &&
+                ui::isImage(state.frame.files[arg]))
+                ShellExecuteW(window, L"open", widen(state.frame.files[arg]).c_str(), nullptr,
+                              nullptr, SW_SHOWNORMAL);
+            break;
+        case Action::Stop:
+            if (state.run.active) {
+                json::Value body = json::Value::object();
+                body.set("run", state.run.id);
+                post(L"/stop", json::dump(body));
+            }
+            break;
+        case Action::Archive:
+            if (model.thread >= 0) {
+                model.archived.push_back(keyOf(model.threads[model.thread]));
+                saveSettings();
+                openThread(window, -1);
+            }
+            break;
+        case Action::Restore:
+            if (arg >= 0 && arg < static_cast<int>(model.threads.size())) {
+                std::erase(model.archived, keyOf(model.threads[arg]));
+                saveSettings();
+            }
+            break;
+        case Action::ChooseCommand:
+            if (const std::string path = pick(window, Pick::Program); !path.empty()) {
+                model.command[arg] = path;
+                saveSettings();
+                detect(window);
+            }
+            break;
+        case Action::ResetCommand:
+            model.command[arg].clear();
+            saveSettings();
+            detect(window);
+            break;
+        case Action::ImportAgain: showImport(window, model.screen == Screen::Settings); break;
+        case Action::RunSetup:
+            model.screen = Screen::Accounts;
+            detect(window);
+            break;
+        case Action::RemoveProject:
+            if (!knownProject) break;
+            if (model.confirmRemove && model.pendingRemove != arg) {
+                model.pendingRemove = arg;
+                break;
+            }
+            model.pendingRemove = -1;
+            sendPath(window, L"/projects/remove", model.projects[arg].path);
+            break;
+        case Action::OpenFolder:
+            if (knownProject)
+                ShellExecuteW(window, L"explore", widen(model.projects[arg].path).c_str(), nullptr,
+                              nullptr, SW_SHOWNORMAL);
+            break;
+        case Action::OpenTerminal:
+            if (knownProject) openTerminal(window, model.projects[arg].path);
+            break;
+        case Action::CopyPath:
+            if (knownProject) copyText(window, model.projects[arg].path);
+            break;
+        case Action::ToggleWork:
+            if (!std::erase(model.openWork, arg)) model.openWork.push_back(arg);
+            state.keepPlace = true;
+            break;
+        case Action::CopyMessage:
+            if (arg < static_cast<int>(model.messages.size()))
+                copyText(window, model.messages[arg].text);
+            break;
+        case Action::CopyCode:
+            if (arg / 64 < static_cast<int>(model.messages.size()))
+                copyText(window, ui::codeBlock(model.messages[arg / 64].text, arg % 64));
+            break;
+        case Action::ChatBottom: model.chatScroll = 0; break;
+        case Action::OpenDataFolder:
+            saveSettings();
+            ShellExecuteW(window, L"explore", dataFolder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            break;
+    }
+}
+
+}  // namespace
+
+void loadSettings() {
+    std::ifstream file(dataFolder() / "settings.json", std::ios::binary);
+    std::stringstream content;
+    content << file.rdbuf();
+    const json::Value saved = json::parse(content.str());
+    ui::Model& m = state.model;
+    state.onboarded = saved["onboarded"].truth();
+    const std::string& theme = saved["theme"].str();
+    m.theme = theme == "dark" ? ui::Theme::Dark
+              : theme == "light" ? ui::Theme::Light
+                                 : ui::Theme::System;
+    for (const Flag& flag : flags())
+        if (saved[flag.key].type == json::Value::Type::Bool) *flag.value = saved[flag.key].truth();
+    for (const Number& number : numbers())
+        if (saved[number.key].type == json::Value::Type::Number)
+            *number.value = std::clamp(static_cast<int>(saved[number.key].integer()), 0, number.most);
+    for (int i = 0; i < ui::kProviderCount; ++i) {
+        const std::string id = kProviderIds[i];
+        m.chosenModel[i] = saved[id + "Model"].str();
+        m.effort[i] = saved[id + "Effort"].str();
+        m.command[i] = saved[id + "Command"].str();
+    }
+    for (const json::Value& key : saved["archived"].items) m.archived.push_back(key.str());
+}
+
+void start(HWND window) {
+    ui::Model& model = state.model;
+    model.models[ui::kClaude] = {{"", "Default model"},
+                                 {"claude-fable-5-2", "Fable 5.2"},
+                                 {"claude-opus-5-6", "Opus 5.6"},
+                                 {"claude-sonnet-5-6", "Sonnet 5.6"},
+                                 {"claude-haiku-5-5", "Haiku 5.5"}};
+    model.models[ui::kCodex] = {{"", "Default model"}};
+    model.newThread = true;
+    if (state.onboarded) model.screen = Screen::Main;
+    detect(window);  // Auto-detect on launch.
+    fetch(window, Kind::Library, L"GET", L"/library");
+    fetch(window, Kind::Models, L"GET", L"/models");
+}
+
+void sendMessage(HWND window) {
+    ui::Model& model = state.model;
+    std::string prompt = editor::text();
+    const size_t first = prompt.find_first_not_of(" \n\t");
+    const bool files = !model.attachments.empty();
+    if (first == std::string::npos && !files) return;
+    if (state.run.active && !ui::liveShown(model)) return;
+    prompt = first == std::string::npos
+                 ? "Look at the attached files."
+                 : prompt.substr(first, prompt.find_last_not_of(" \n\t") - first + 1);
+    json::Value paths = json::Value::array();
+    if (files) {
+        prompt += ui::kAttached;
+        for (const std::string& path : model.attachments) {
+            prompt += path + "\n";
+            paths.add(json::Value(path));
+        }
+        prompt.pop_back();
+    }
+
+    // A session that is running takes the message in its own terminal.
+    if (const ui::Live* live = ui::liveShown(model)) {
+        const std::string typed = editor::text();
+        json::Value body = json::Value::object();
+        body.set("id", live->id).set("text", prompt);
+        model.error.clear();
+        fetch(window, Kind::Typed, L"POST", L"/live/send", json::dump(body), typed);
+        model.chatScroll = 0;
+        return;
+    }
+
+    // Continue the open thread when its tool allows; otherwise start one in the same folder.
+    int provider = model.provider;
+    bool resume = false;
+    std::string session;
+    if (!model.newThread && model.thread >= 0) {
+        const std::string& source = model.threads[model.thread].source;
+        const bool real = !standIn(model.threads[model.thread]);
+        if (source == "claude" || source == "claude-app") provider = ui::kClaude, resume = real;
+        else if (source == "codex") provider = ui::kCodex, resume = real;
+        if (resume) session = model.threads[model.thread].id;
+        else if (source == "t3code" || source == "opencode" || source == "kilo")
+            resume = real;  // Stays in this thread; a new session is told what was said.
+        const auto found = resumable.find(keyOf(model.threads[model.thread]));
+        if (found != resumable.end()) provider = found->second.first, session = found->second.second, resume = true;
+    }
+    const int project = ui::shownProject(model);
+    if (project < 0 || !model.enabled[provider]) return;
+
+    Run& run = state.run;
+    run = {};
+    run.active = true;
+    run.provider = provider;
+    run.started = GetTickCount64();
+    run.id = std::to_string(GetCurrentProcessId()) + "-" + std::to_string(run.started);
+
+    json::Value body = json::Value::object();
+    body.set("run", run.id).set("provider", kProviderIds[provider]);
+    body.set("project", model.projects[project].path).set("prompt", prompt);
+    body.set("model", model.chosenModel[provider]).set("effort", model.effort[provider]);
+    body.set("access", model.access);
+    body.set("session", session);
+    body.set("attachments", std::move(paths));
+    if (resume) {
+        json::Value thread = json::Value::object();
+        thread.set("source", model.threads[model.thread].source).set("id", model.threads[model.thread].id);
+        body.set("thread", std::move(thread));
+    }
+    run.kept = resume;
+
+    if (!resume) {  // Show the new thread at once, under a stand-in id.
+        model.threads.insert(model.threads.begin(),
+                             {kProviderIds[provider], "new-" + run.id, ui::splitAttachments(prompt).first.substr(0, 90),
+                              model.projects[project].path, "", 0});
+        model.thread = 0;
+        model.newThread = false;
+        model.messages.clear();
+        model.sidebarScroll = 0;
+    }
+    run.key = keyOf(model.threads[model.thread]);
+    model.messages.push_back({ui::Role::User, prompt, nowMs()});
+    run.conversation = model.messages;
+    model.chatScroll = 0;
+    model.messagesLoading = false;
+    clearDraft();
+    updateBranch();
+    SetTimer(window, kRunTimer, 500, nullptr);
+
+    listen(window, L"/send", json::dump(body), run.id, Kind::Event, Kind::Ended);
+}
+
+void run(HWND window, ui::Action action, int arg) {
+    ui::Model& model = state.model;
+    const Screen screenBefore = model.screen;
+    const bool darkBefore = ui::colors().dark;
+    const SkColor accentBefore = ui::colors().accent;
+    keepGhost();
+    model.searching = false;  // Any choice closes the palette.
+    if (action != Action::OpenMenu && action != Action::PickMenu) model.menu = ui::Menu::None;
+
+    // Keys go to the window unless an action hands them back to the message box.
+    SetFocus(window);
+    act(window, action, arg);
+
+    requestChanges(window);
+    startTransition(screenBefore, darkBefore, accentBefore);
+    // A new screen has different controls, so old hover and focus no longer apply.
+    state.hovered = state.focused = -1;
+    redraw(window);
+    const bool typing = action == Action::SelectThread || action == Action::SelectProject ||
+                        action == Action::NewThread || action == Action::Send ||
+                        action == Action::Attach || action == Action::Voice ||
+                        action == Action::PickMenu || action == Action::CloseMenu;
+    if (typing && model.screen == Screen::Main) {
+        UpdateWindow(window);  // Puts the message box back on screen first.
+        editor::focus();
+    }
+}
+
+void onReply(HWND window, const Reply& reply) {
+    ui::Model& model = state.model;
+    const bool ok = reply.status == 200;
+    const Screen before = model.screen;
+    if (reply.kind == Kind::Imported) keepGhost();
+    if (!ok) model.error = "Can't reach the backend on port 3091.";
+    const bool streamed = reply.kind == Kind::Event || reply.kind == Kind::Heard;
+    const json::Value answer = streamed ? json::Value() : json::parse(reply.body);
+    switch (reply.kind) {
+        case Kind::Accounts:
+            onAccounts(window, reply);
+            break;
+        case Kind::Sources:
+            model.sourcesLoading = false;
+            model.sources.clear();
+            for (const json::Value& s : answer["sources"].items) {
+                const int projects = static_cast<int>(s["projects"].integer());
+                const int threads = static_cast<int>(s["threads"].integer());
+                model.sources.push_back({s["id"].str(), s["name"].str(), projects, threads,
+                                         projects > 0 || threads > 0});
+            }
+            break;
+        case Kind::Library:
+            // Until a new thread has its real id, the list on screen holds its stand-in.
+            if (ok && !(state.run.active && state.run.key.find("new-") != std::string::npos)) {
+                setLibrary(window, answer);
+                requestChanges(window);
+            }
+            break;
+        case Kind::Imported:
+            model.importing = false;
+            if (ok) {
+                setLibrary(window, answer);
+                finishSetup();
+                startTransition(before, ui::colors().dark, ui::colors().accent);
+            }
+            break;
+        case Kind::Messages:
+            if (model.thread < 0 || reply.tag != keyOf(model.threads[model.thread])) break;
+            model.messagesLoading = false;
+            setMessages(answer);
+            if (answer["resume"].type == json::Value::Type::Object)
+                resumable[reply.tag] = {answer["resume"]["provider"].str() == "codex" ? ui::kCodex
+                                                                                      : ui::kClaude,
+                                        answer["resume"]["id"].str()};
+            ++model.messagesVersion;
+            model.openWork.clear();
+            break;
+        case Kind::LiveMessages:  // The same conversation, grown: keep the place and selection.
+            state.readingLive = false;
+            if (ok && model.thread >= 0 && reply.tag == keyOf(model.threads[model.thread]))
+                setMessages(answer);
+            break;
+        case Kind::Live: {
+            state.askingLive = false;
+            if (!ok) break;
+            std::vector<ui::Live> live;
+            for (const json::Value& s : answer["sessions"].items)
+                live.push_back({s["id"].str(), s["name"].str(), s["cwd"].str(), s["status"].str(),
+                                s["waitingFor"].str(), s["canType"].truth(), s["written"].integer()});
+            bool same = live.size() == model.live.size();
+            bool listed = same;
+            for (size_t i = 0; same && i < live.size(); ++i) {
+                listed &= live[i].id == model.live[i].id;
+                same = live[i].id == model.live[i].id && live[i].status == model.live[i].status &&
+                       live[i].written == model.live[i].written;
+            }
+            if (!same) {
+                model.live = std::move(live);
+                if (!listed) mergeLive();
+                redraw(window);
+            }
+            followLive(window);
+            break;
+        }
+        case Kind::Terminal: {
+            state.readingScreen = false;
+            const ui::Live* session = ui::liveShown(model);
+            if (!ok || !session || session->id != reply.tag) break;
+            if (readActivity(answer, session->status == "waiting", reply.tag)) redraw(window);
+            break;
+        }
+        case Kind::Typed: {
+            const std::string& why = answer["error"].str();
+            if (!ok || !why.empty()) model.error = why.empty() ? "Couldn't send that." : why;
+            else if (editor::text() == reply.tag) clearDraft();
+            redraw(window);
+            break;
+        }
+        case Kind::Models:
+            for (const json::Value& m : answer["models"].items)
+                model.models[ui::kCodex].push_back({m["id"].str(), m["name"].str()});
+            break;
+        case Kind::Diagnostics:
+            for (const json::Value& fact : answer["facts"].items)
+                model.diagnostics.push_back({fact["name"].str(), fact["value"].str()});
+            break;
+        case Kind::Event:
+            onEvent(window, reply);
+            break;
+        case Kind::Changes:
+            if (ok && reply.tag == changesFor && !model.branch.empty()) {
+                model.added = static_cast<int>(answer["added"].integer());
+                model.removed = static_cast<int>(answer["removed"].integer());
+            }
+            break;
+        case Kind::Heard:
+        case Kind::Silent:
+            onVoice(reply);
+            break;
+        case Kind::Ended:
+            if (state.run.active && reply.tag == state.run.id) {  // Closed without "done".
+                addToRun("error", "The reply was cut off.");
+                finishRun(window);
+            }
+            break;
+    }
+    redraw(window);
+}
+
+// Runs only while a sign-in is waiting on the browser.
+void onLoginTimer(HWND window) {
+    for (int i = 0; i < ui::kProviderCount; ++i) {
+        ui::Account& account = state.model.accounts[i];
+        if (account.status == ui::Status::SigningIn && GetTickCount64() > state.loginDeadline[i]) {
+            account = {ui::Status::SignedOut, {}};
+            state.model.error = "Sign-in timed out. Try again.";
+            post(i == ui::kClaude ? L"/providers/claude/cancel" : L"/providers/codex/cancel");
+            redraw(window);
+        }
+    }
+    stopWaiting(window);
+    for (const ui::Account& account : state.model.accounts)
+        if (account.status == ui::Status::SigningIn) return fetchAccounts(window);
+}
+
+void onRunTimer(HWND window) {
+    state.model.runSeconds = static_cast<int>((GetTickCount64() - state.run.started) / 1000);
+    if (viewingRun()) redraw(window);
+}
+
+void onDraftChanged(HWND window) {
+    state.model.draft = editor::text();
+    state.model.draftLines = editor::lines();
+    redraw(window);
+}
+
+void onEscape(HWND window) {
+    if (!state.dictation.id.empty()) run(window, Action::Voice, 0);
+    else if (state.model.menu != ui::Menu::None) run(window, Action::CloseMenu, 0);
+    else if (state.model.screen == Screen::Settings) run(window, Action::CloseSettings, 0);
+    else if (viewingRun()) run(window, Action::Stop, 0);
+    else SetFocus(window);
+}
+
+bool onShortcut(HWND window, WPARAM key) {
+    const Screen screen = state.model.screen;
+    if (screen != Screen::Main && screen != Screen::Settings) return false;
+    const bool shift = GetKeyState(VK_SHIFT) < 0;
+    if (key == 'N') run(window, Action::NewThread, 0);
+    else if (key == 'K') {
+        run(window, Action::Palette, 0);
+    } else if (key == 'B') run(window, shift ? Action::TogglePanel : Action::ToggleSidebar, 0);
+    else if (key == 'L' && shift) run(window, Action::ToggleTheme, 0);
+    else if (key == VK_OEM_COMMA) run(window, Action::OpenSettings, 0);
+    else return false;
+    return true;
+}
+
+// Typing into the search box.
+void onSearchKey(HWND window, wchar_t c) {
+    ui::Model& model = state.model;
+    if (!model.searching) return;
+    const auto lastWord = [&] {  // Ctrl+Backspace.
+        while (!model.search.empty() && model.search.back() == ' ') model.search.pop_back();
+        while (!model.search.empty() && model.search.back() != ' ') model.search.pop_back();
+    };
+    if (c == 1) {  // Ctrl+A
+        model.searchAll = !model.search.empty();
+        return redraw(window);
+    }
+    if (model.searchAll && (c >= 32 || c == L'\b' || c == 22)) {
+        model.search.clear();
+        model.searchAll = false;
+        if (c == L'\b' || c == 127) c = 0;
+    }
+    if (c == 127) {
+        lastWord();
+    } else if (c == 22 && OpenClipboard(window)) {  // Ctrl+V
+        if (const HANDLE data = GetClipboardData(CF_UNICODETEXT)) {
+            std::wstring pasted = static_cast<const wchar_t*>(GlobalLock(data));
+            GlobalUnlock(data);
+            pasted = pasted.substr(0, pasted.find_first_of(L"\r\n"));
+            model.search = (model.search + narrow(pasted.c_str())).substr(0, 80);
+        }
+        CloseClipboard();
+    }
+    if (c == 127 || c == 22) {
+        model.paletteIndex = 0;
+        return redraw(window);
+    }
+    static wchar_t high = 0;
+    if (c < 32 && c != L'\b') {
+        return;
+    } else if (c == L'\b') {
+        while (!model.search.empty() && (model.search.back() & 0xC0) == 0x80) model.search.pop_back();
+        if (!model.search.empty()) model.search.pop_back();
+    } else if (IS_HIGH_SURROGATE(c)) {
+        high = c;
+        return;
+    } else if (c >= 32 && model.search.size() < 80) {
+        const wchar_t units[] = {IS_LOW_SURROGATE(c) ? high : c, IS_LOW_SURROGATE(c) ? c : L'\0', L'\0'};
+        model.search += narrow(units);
+    }
+    model.paletteIndex = 0;
+    redraw(window);
+}
+
+bool onPaletteKey(HWND window, WPARAM key) {
+    ui::Model& model = state.model;
+    const std::vector<ui::PaletteItem> items = ui::paletteItems(model);
+    const int count = static_cast<int>(items.size());
+    if (key == VK_ESCAPE) {
+        run(window, Action::ClosePalette, 0);
+    } else if (key == VK_DOWN || key == VK_UP) {
+        if (count) model.paletteIndex = (model.paletteIndex + (key == VK_DOWN ? 1 : count - 1)) % count;
+        redraw(window);
+    } else if (key == VK_RETURN) {
+        if (model.paletteIndex < count)
+            run(window, items[model.paletteIndex].action, items[model.paletteIndex].arg);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+void onLiveTimer(HWND window) {
+    if (state.askingLive || IsIconic(window) || state.model.screen != Screen::Main) return;
+    state.askingLive = true;
+    fetch(window, Kind::Live, L"GET", L"/live");
+}
+
+bool copySelection(HWND window) {
+    const std::string text = ui::selectedText(state.model);
+    if (text.empty()) return false;
+    copyText(window, text);
+    return true;
+}
+
+bool pasteFiles(HWND window) {
+    ui::Model& model = state.model;
+    if (model.screen != Screen::Main || !attach::clipboardHasFiles()) return false;
+    for (std::string& path : attach::fromClipboard(window, dataFolder()))
+        if (model.attachments.size() < 20) model.attachments.push_back(std::move(path));
+    redraw(window);
+    return true;
+}
+
+void dropFiles(HWND window, HDROP drop) {
+    std::vector<fs::path> files;
+    const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+    for (UINT i = 0; i < count && i < 20; ++i) {
+        wchar_t path[MAX_PATH];
+        if (DragQueryFileW(drop, i, path, MAX_PATH)) files.emplace_back(path);
+    }
+    DragFinish(drop);
+    if (state.model.screen != Screen::Main) return;
+    addFiles(files);
+    redraw(window);
+}
+
+void onScreenTimer(HWND window) {
+    const ui::Live* session = ui::liveShown(state.model);
+    if (!session || !session->canType || session->status == "idle" || state.readingScreen ||
+        IsIconic(window) || state.model.screen != Screen::Main)
+        return;
+    state.readingScreen = true;
+    json::Value body = json::Value::object();
+    body.set("id", session->id);
+    fetch(window, Kind::Terminal, L"POST", L"/live/screen", json::dump(body), session->id);
+}
+
+void selectAllChat(HWND window) {
+    if (state.model.messages.empty()) return;
+    state.model.selectFrom = {0, 0, 0};
+    state.model.selectTo = {static_cast<int>(state.model.messages.size()) - 1, INT_MAX, INT_MAX};
+    redraw(window);
+}
+
+}  // namespace app

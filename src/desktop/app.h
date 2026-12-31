@@ -1,0 +1,104 @@
+#pragma once
+
+// State shared by the window (main.cpp) and the app's behaviour (app.cpp).
+
+#include <windows.h>
+#include <shellapi.h>
+
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "json.h"
+#include "ui.h"
+
+namespace app {
+
+// Posted by worker threads. lparam owns a Reply.
+constexpr UINT kReplyMessage = WM_APP + 1;
+constexpr UINT_PTR kLoginTimer = 1;
+constexpr UINT_PTR kRunTimer = 2;
+constexpr UINT_PTR kSnowTimer = 3;
+constexpr UINT_PTR kScrollTimer = 4;  // Middle-click scrolling.
+constexpr UINT_PTR kLiveTimer = 5;    // Looks for running Claude Code sessions.
+constexpr UINT_PTR kScreenTimer = 6;  // Mirrors the viewed session's terminal.
+
+enum class Kind { Accounts, Sources, Library, Imported, Messages, Models, Diagnostics, Event, Ended,
+                  Heard, Silent, Changes, Live, LiveMessages, Typed, Terminal };
+
+struct Reply {
+    Kind kind;
+    std::string tag;  // Which thread or run it belongs to.
+    int status;
+    std::string body;
+};
+
+// The reply being streamed. One at a time.
+struct Run {
+    bool active = false;
+    bool breakNext = false;
+    bool kept = false;  // Continues an existing thread, which keeps its id.
+    std::string id;
+    std::string key;  // source + id of its thread.
+    int provider = 0;
+    std::vector<ui::Message> conversation;
+    ULONGLONG started = 0;
+};
+
+// Dictation into the message box.
+struct Dictation {
+    std::string id;      // Empty when off.
+    std::string before;  // What was already typed.
+    bool askedTrust = false;  // The next click answers Claude's trust question with yes.
+};
+
+struct State {
+    bool askingLive = false;
+    bool readingLive = false;
+    bool readingScreen = false;
+    long long liveRead = -1;  // How long the open session's conversation was when last read.
+    std::string liveOpen;     // Which one that was.
+    bool keepPlace = false;  // Don't let the chat jump when it grows above the end.
+    ui::Model model;
+    ui::Frame frame;
+    Run run;
+    Dictation dictation;
+    bool onboarded = false;
+    bool fetching = false;
+    bool expired[ui::kProviderCount] = {};  // A reply failed because the login no longer works.
+    ULONGLONG loginDeadline[ui::kProviderCount] = {};
+    int hovered = -1;
+    int focused = -1;
+};
+
+extern State state;
+
+// main.cpp
+void redraw(HWND window);
+void applyTheme(HWND window);
+void keepGhost();  // Before changing screens, so the old one can fade out.
+void startTransition(ui::Screen before, bool darkBefore, SkColor accentBefore);
+void updateSnow(HWND window);
+
+// app.cpp
+void loadSettings();
+void start(HWND window);
+void run(HWND window, ui::Action action, int arg);
+void onReply(HWND window, const Reply& reply);
+void onLoginTimer(HWND window);
+void onRunTimer(HWND window);
+void onLiveTimer(HWND window);
+void onScreenTimer(HWND window);
+void selectAllChat(HWND window);
+bool copySelection(HWND window);  // False when nothing is selected in the chat.
+bool pasteFiles(HWND window);     // False when the clipboard holds no files or picture.
+void dropFiles(HWND window, HDROP drop);
+void onDraftChanged(HWND window);
+void sendMessage(HWND window);
+void onEscape(HWND window);
+bool onShortcut(HWND window, WPARAM key);
+void onSearchKey(HWND window, wchar_t c);
+bool onPaletteKey(HWND window, WPARAM key);  // Arrows, Enter and Esc while it is open.
+
+}  // namespace app
