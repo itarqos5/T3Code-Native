@@ -30,6 +30,7 @@ New-Item -ItemType Directory -Force "$out\work\assets", "$out\work\res\drawable"
 Copy-Item "$root\src\desktop\Inter.ttf" "$out\work\assets"
 Copy-Item "$root\docs\icon.png" "$out\work\res\drawable\icon.png"
 Copy-Item "$PSScriptRoot\res\values\*.xml" "$out\work\res\values"
+Copy-Item "$PSScriptRoot\res\drawable\*.xml" "$out\work\res\drawable"
 
 # The version is the PC app's: 1.0.0-nightly-0.7 is code 1000007, and a plain 1.0.0 is above its
 # nightlies.
