@@ -533,6 +533,10 @@ void readMessages(std::vector<Value>& out, uintmax_t& from, const std::string& s
                     if (out.size() > before) out.back().set("call", part["id"].str());
                     continue;
                 }
+                if (name == "ExitPlanMode") {  // The plan was part of the reply.
+                    push(out, "assistant", part["input"]["plan"].str(), time);
+                    continue;
+                }
                 step(out, what.empty() ? name : name + "  " + what, time);
             }
         });

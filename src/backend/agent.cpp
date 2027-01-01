@@ -38,11 +38,16 @@ bool write(HANDLE pipe, const std::string& text) {
 
 // Tells Claude Code whether it may use a tool it asked about.
 std::string permission(const std::string& request, bool allow, const Value& input,
-                       const std::string& why) {
+                       const std::string& why, const char* mode = nullptr) {
     Value answer = Value::object();
     answer.set("behavior", allow ? "allow" : "deny");
     if (allow) answer.set("updatedInput", input);
     else answer.set("message", why);
+    if (allow && mode) {  // An approved plan: carry on under the chosen access.
+        Value change = Value::object();
+        change.set("type", "setMode").set("mode", mode).set("destination", "session");
+        answer.set("updatedPermissions", Value::array().add(std::move(change)));
+    }
     Value response = Value::object();
     response.set("subtype", "success").set("request_id", request).set("response", std::move(answer));
     Value line = Value::object();
@@ -59,6 +64,7 @@ enum Tool { kClaude, kCodex, kOpenCode, kAntigravity };
 constexpr const char* kToolIds[] = {"claude", "codex", "opencode", "antigravity"};
 constexpr const wchar_t* kPrograms[] = {L"claude", L"codex", L"opencode", L"agy"};
 constexpr const char* kToolNames[] = {"Claude Code", "Codex", "OpenCode", "Antigravity"};
+constexpr const char* kClaudeModes[] = {"default", "acceptEdits", "bypassPermissions"};  // By access.
 
 int toolOf(const std::string& id) {
     for (int i = 0; i < 4; ++i)
@@ -171,7 +177,8 @@ std::wstring browserTools(int tool, const Value& request, std::filesystem::path&
         std::wstring options = key + L"command='" + program + L"'\"" + key + L"args=['--browser-mcp','" +
                                process::widen(pipe) + L"']\"";
         // Codex can't stop to ask here, so restricted access leaves only what it allows by itself.
-        if (request["access"].integer() > 0) options += key + L"default_tools_approval_mode='approve'\"";
+        if (request["access"].integer() > 0 && !request["plan"].truth())
+            options += key + L"default_tools_approval_mode='approve'\"";
         return options;
     }
     const std::filesystem::path folder = attachmentsFolder().parent_path();
@@ -203,13 +210,15 @@ std::wstring arguments(int tool, const Value& request, const std::string& prompt
     const std::string& effort = request["effort"].str();
     int access = static_cast<int>(request["access"].integer());
     if (access < 0 || access > 2) access = 0;
+    const bool plan = request["plan"].truth();  // Propose first, change nothing.
     std::string line;
     if (tool == kClaude) {
-        const char* modes[] = {"default", "acceptEdits", "bypassPermissions"};
         // Messages go in as JSON too, so that it can ask before using a tool and be answered.
         line = "-p --input-format stream-json --output-format stream-json --verbose"
                " --include-partial-messages --permission-prompt-tool stdio --permission-mode ";
-        line += modes[access];
+        line += plan ? "plan" : kClaudeModes[access];
+        // Lets an approved plan carry on with full access.
+        if (plan && access == 2) line += " --allow-dangerously-skip-permissions";
         if (!model.empty()) line += " --model " + model;
         if (!effort.empty()) line += " --effort " + effort;
         if (!session.empty()) line += " --resume " + session;
@@ -218,7 +227,7 @@ std::wstring arguments(int tool, const Value& request, const std::string& prompt
         line = session.empty() ? "exec" : "exec resume";
         line += pictures(request);
         line += " --json --skip-git-repo-check -c sandbox_mode=";
-        line += sandboxes[access];
+        line += sandboxes[plan ? 0 : access];
         if (!model.empty()) line += " -m " + model;
         if (!effort.empty()) line += " --effort " + effort;
         if (!session.empty()) line += " " + session;
@@ -227,15 +236,15 @@ std::wstring arguments(int tool, const Value& request, const std::string& prompt
         line = "run";
         for (const std::string& file : attached(request)) line += " -f \"" + file + "\"";
         line += " --format json";
-        if (access == 0) line += " --agent plan";
-        if (access == 2) line += " --auto";
+        if (plan || access == 0) line += " --agent plan";
+        else if (access == 2) line += " --auto";
         if (!model.empty()) line += " -m " + model;
         if (!effort.empty()) line += " --variant " + effort;
         if (!session.empty()) line += " -s " + session;  // The message arrives on stdin.
     } else {
         line = "--output-format stream-json --print-timeout 60m";
-        line += access == 0 ? " --mode plan" : " --mode accept-edits";
-        if (access == 2) line += " --dangerously-skip-permissions";
+        line += plan || access == 0 ? " --mode plan" : " --mode accept-edits";
+        if (!plan && access == 2) line += " --dangerously-skip-permissions";
         if (!model.empty()) line += " --model " + model;
         if (!effort.empty()) line += " --effort " + effort;
         if (!session.empty()) line += " --conversation " + session;
@@ -259,12 +268,23 @@ struct Translator {
     bool said = false;    // Some reply text was shown.
     bool failed = false;  // An error was already reported.
     bool alive = true;
+    bool planned = false;  // Claude's plan is already in the reply.
 
     void out(const Value& value) { alive = alive && emit(value); }
 
     void error(const std::string& text) {
         failed = true;
         out(event("error", text));
+    }
+
+    // Claude hands its plan to a tool; it reads as part of the reply.
+    void plan(const Value& input) {
+        const std::string& text = input["plan"].str();
+        if (planned || text.empty()) return;
+        planned = true;
+        if (said) out(event("break"));
+        said = true;
+        out(event("text", text));
     }
 
     // A step, by its id when its end will be reported too.
@@ -295,7 +315,10 @@ struct Translator {
             }
         } else if (type == "assistant") {
             for (const Value& part : line["message"]["content"].items)
-                if (part["type"].str() == "tool_use")
+                if (part["type"].str() != "tool_use") continue;
+                else if (part["name"].str() == "ExitPlanMode")
+                    plan(part["input"]);
+                else
                     tool(part["name"].str(), part["input"], part["id"].str());
         } else if (type == "user") {
             for (const Value& part : line["message"]["content"].items)
@@ -439,6 +462,8 @@ void send(const Value& request, const std::function<bool(const Value&)>& emit) {
     if (request["session"].str().empty() && !from.empty() && toolOf(from) < 0 && from != "claude-app")
         input = library::context(from, request["thread"]["id"].str()) + prompt;
     if (tool == kAntigravity && input.size() > 24000) input = prompt;  // Too long for its argument.
+    if (tool == kCodex && request["plan"].truth())
+        input += "\n\n(Plan only: reply with your plan and don't change anything yet.)";
 
     // What the folder holds now, to show what this reply changes and to go back to.
     const checkpoint::Turn turn = checkpoint::begin(project, kToolIds[tool], request["session"].str());
@@ -466,6 +491,9 @@ void send(const Value& request, const std::function<bool(const Value&)>& emit) {
     };
     if (!talks) finishInput();
     std::map<std::string, Value> asked;  // Waiting for the user: request id and the tool's input.
+    std::set<std::string> plans;         // Of those, the ones asking to start on a plan.
+    int access = static_cast<int>(request["access"].integer());
+    if (access < 0 || access > 2) access = 0;
 
     std::string pending;
     std::string noise;  // Lines that aren't events; they explain a failure.
@@ -504,6 +532,10 @@ void send(const Value& request, const std::function<bool(const Value&)>& emit) {
                     continue;
                 }
                 asked[id] = ask["input"];
+                if (name == "ExitPlanMode") {
+                    translator.plan(ask["input"]);
+                    plans.insert(id);
+                }
                 std::string detail;
                 for (const char* key : {"command", "file_path", "url", "pattern", "path", "description"})
                     if (detail.empty()) detail = ask["input"][key].str();
@@ -530,7 +562,12 @@ void send(const Value& request, const std::function<bool(const Value&)>& emit) {
         for (const auto& [id, allow] : answersFor(run)) {
             const auto found = asked.find(id);
             if (found == asked.end()) continue;
-            write(child->input, permission(id, allow, found->second, "The user declined this."));
+            const bool plan = plans.erase(id) > 0;
+            write(child->input,
+                  permission(id, allow, found->second,
+                             plan ? "The user wants to keep planning. Stop and wait for what they say."
+                                  : "The user declined this.",
+                             plan ? kClaudeModes[access] : nullptr));
             asked.erase(found);
         }
         if (stopRequested(run)) {
