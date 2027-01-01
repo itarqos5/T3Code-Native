@@ -33,6 +33,10 @@ Measured on one PC. The agents are programs of their own and use their own memor
 | | |
 | --- | --- |
 | **Chat** | Streaming replies in any project folder, with model, effort and access settings, follow-ups and a message queue |
+| **`@`, `$` and `/`** | Menus as you type: the project's files, the agent's skills, and its commands and the app's |
+| **Approvals** | Claude asks in the app before a command (and, with access on Restricted, before an edit): allow, always allow here, or deny |
+| **Rewind** | Put the files, and the conversation, back to before any message you sent from the app |
+| **Turn diffs** | See just what one reply changed |
 | **Running sessions** | Claude Code open in a terminal shows up: read along, send it messages, answer its permission prompts, stop it |
 | **Your history** | Conversations from Claude Code, Codex, T3 Code, OpenCode and Kilo, listed by project |
 | **Diffs and Git** | Changed files with colored diffs; stage, commit, pull, push, switch or make branches |
@@ -161,7 +165,9 @@ The chart button at the bottom of the sidebar opens it, and it asks which agents
 
 ## Your data
 
-Settings, the project list and attachments are kept in `%APPDATA%\T3Native`. Conversations stay in each agent's own files. What you send goes to the agent you chose, as it would from its terminal.
+Settings, the project list and attachments are kept in `%APPDATA%\T3Native`. Conversations stay in each agent's own files.
+
+For turn diffs and rewind, each reply sent from the app takes a snapshot of the project before and after, in a Git store under `%APPDATA%\T3Native\checkpoints`. Your repository is not touched. It needs Git, and skips what the project ignores. Rewinding restores the whole folder, including later changes by you or another chat; what it replaces stays in that store, and a cut conversation is copied to `%APPDATA%\T3Native\rewound`. What you send goes to the agent you chose, as it would from its terminal.
 
 Two environment variables help while developing: `T3N_DATA_DIR` moves the data folder and `T3N_PORT` changes the port.
 
