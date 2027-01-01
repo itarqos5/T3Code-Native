@@ -82,6 +82,7 @@ struct State {
     ui::Model model;
     ui::Frame frame;
     std::vector<std::unique_ptr<Run>> runs;
+    std::vector<std::unique_ptr<Run>> unstarted;  // Ended before the agent had a chat for them.
     Dictation dictation;
     bool onboarded = false;
     bool trayTold = false;  // It has been said once that closing leaves the app running.

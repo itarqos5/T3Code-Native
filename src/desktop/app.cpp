@@ -552,6 +552,8 @@ void openThread(HWND window, int index) {
         model.messages = run->conversation;
         return;
     }
+    for (const auto& run : state.unstarted)  // Never got going: what was said is only here.
+        if (run->key == keyOf(thread)) model.messages = run->conversation;
     if (standIn(thread)) return;
     fetchTurns(window);
     model.messagesLoading = true;
@@ -589,6 +591,7 @@ void setLibrary(HWND window, const json::Value& library) {
     for (const auto& run : state.runs)
         if (run->key.find("new-") != std::string::npos)
             model.threads.insert(model.threads.begin(), run->standIn);
+    for (const auto& run : state.unstarted) model.threads.insert(model.threads.begin(), run->standIn);
     model.thread = -1;
     for (size_t i = 0; i < model.threads.size(); ++i)
         if (keyOf(model.threads[i]) == open) model.thread = static_cast<int>(i);
@@ -694,7 +697,6 @@ void finishRun(HWND window, Run& ending) {
     // Claude asks for the yes during the reply; the others are asked for it afterwards.
     if (run.plan && !failed && run.provider != ui::kClaude)
         state.model.planReady.insert(run.key);
-    run.conversation.clear();
     changesFor.clear();  // The reply may have edited files.
     // Without a real thread there is nothing new to list, and listing would hide the error.
     const bool created = run.key.find("new-") == std::string::npos;
@@ -708,6 +710,7 @@ void finishRun(HWND window, Run& ending) {
     if (state.model.sound) MessageBeep(MB_OK);
     if (created) fetch(window, Kind::Library, L"GET", L"/library");  // New order and title.
     fetchTurns(window);
+    if (!created) state.unstarted.push_back(std::move(held));
     flushQueue(window);
 }
 
