@@ -56,13 +56,16 @@ bool isProvider(const std::string& name) {
 Response ok(const Value& value) { return {"200 OK", json::dump(value)}; }
 
 // An answer a phone keeps asking for: when it is what the phone already has, only that is said.
-Response unlessKnown(Value value, const std::string& have) {
+Value knownOr(Value value, const std::string& have) {
     unsigned long long hash = 14695981039346656037ull;
     for (const char c : json::dump(value))
         hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
     const std::string now = std::to_string(hash);
-    if (have == now) return ok(Value::object().set("same", true));
-    return ok(value.set("have", now));
+    if (have == now) return Value::object().set("same", true);
+    return value.set("have", now);
+}
+Response unlessKnown(Value value, const std::string& have) {
+    return ok(knownOr(std::move(value), have));
 }
 Response problem(const std::string& why) { return ok(Value::object().set("error", why)); }
 
@@ -196,7 +199,8 @@ Response send(const Value& input) {
             project = thread["project"].str();
             found = true;
         }
-        for (const Value& open : live::sessions()["sessions"].items)
+        const Value terminals = live::sessions();
+        for (const Value& open : terminals["sessions"].items)
             if (open["id"].str() == id)
                 return problem("This chat is open in a terminal on your PC. Send it there.");
         if (!found) return problem("That chat isn't on this PC any more.");
@@ -285,6 +289,71 @@ Response events(const Value& input) {
     return ok(Value::object().set("events", std::move(list)).set("done", done));
 }
 
+// A Claude Code session writes a message down only once it is whole. Until then its words are
+// on the terminal's screen: this reads the newest reply there, and the line that says it is
+// working. Claude marks its own words with a white dot, and indents what follows by two.
+Value onScreen(const std::string& id) {
+    const Value screen = live::screen(id);
+    std::vector<std::string> rows;
+    std::vector<bool> words;  // Starts a reply.
+    const std::string dot = "\xE2\x97\x8F";
+    for (const Value& row : screen["rows"].items) {
+        std::string line;
+        for (const Value& part : row.items)
+            if (!part.items.empty()) line += part.items[0].str();
+        words.push_back(line.starts_with(dot) && !row.items.empty() && row.items[0].items.size() > 1 &&
+                        row.items[0].items[1].integer() == 15);
+        rows.push_back(std::move(line));
+    }
+    // The spinner's line, such as "* Puttering... (10s - 1k tokens)", ends the conversation.
+    size_t end = rows.size();
+    std::string activity;
+    for (size_t i = rows.size(); i-- > 0;) {
+        const size_t dots = rows[i].find("\xE2\x80\xA6");
+        const size_t word = rows[i].find(' ');
+        if (dots == std::string::npos || dots > 60 || rows[i].find('(', dots) == std::string::npos ||
+            word == std::string::npos || word == 0 || word > 6 || word >= dots)
+            continue;
+        activity = rows[i].substr(word + 1);
+        end = i;
+        break;
+    }
+    // Back from there over the indented lines to the dot they hang from.
+    std::string text;
+    if (end < rows.size()) {
+        std::vector<std::string> lines;
+        size_t i = end;
+        bool found = false;
+        while (i-- > 0) {
+            const std::string& line = rows[i];
+            if (words[i]) {
+                size_t from = dot.size();
+                while (from < line.size() && line[from] == ' ') ++from;
+                lines.push_back(line.substr(from));
+                found = true;
+                break;
+            }
+            if (!line.empty() && !line.starts_with("  ")) break;  // Something else's dot or box.
+            if (line.find("\xE2\x8E\xBF") != std::string::npos) break;  // A tool's output.
+            lines.push_back(line.empty() ? line : line.substr(2));
+        }
+        // Without a dot it may be the rest of a reply whose start has scrolled away.
+        if (found || i == static_cast<size_t>(-1)) {
+            std::reverse(lines.begin(), lines.end());
+            bool joins = false;  // The terminal wrapped these; put the sentences back together.
+            for (const std::string& line : lines) {
+                const bool own = line.empty() || line[0] == ' ' || line[0] == '-' || line[0] == '|' ||
+                                 (line.size() > 1 && line[0] >= '0' && line[0] <= '9' && line[1] == '.');
+                if (!text.empty()) text += joins && !own ? " " : "\n";
+                text += line;
+                joins = !line.empty() && line.size() > 50;
+            }
+            while (!text.empty() && (text.back() == '\n' || text.back() == ' ')) text.pop_back();
+        }
+    }
+    return Value::object().set("activity", activity).set("text", text);
+}
+
 // A chat's newest messages. A phone starts with a few and asks for more if they are wanted.
 Response messages(const Value& input) {
     const long long asked = input["limit"].integer();
@@ -305,7 +374,17 @@ Response messages(const Value& input) {
         items.erase(items.begin(), items.end() - static_cast<std::ptrdiff_t>(keep));
     }
     all.set("more", more);
-    return unlessKnown(std::move(all), input["have"].str());
+    Value out = knownOr(std::move(all), input["have"].str());
+    if (input["screen"].truth()) {  // The phone is looking at a session open in a terminal.
+        const Value open = live::sessions();
+        for (const Value& session : open["sessions"].items) {
+            if (session["id"].str() != input["id"].str()) continue;
+            const std::string& status = session["status"].str();
+            Value screen = status == "busy" ? onScreen(input["id"].str()) : Value::object();
+            out.set("status", status).set("screen", std::move(screen));
+        }
+    }
+    return ok(out);
 }
 
 }  // namespace
