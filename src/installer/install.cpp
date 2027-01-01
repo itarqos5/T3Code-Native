@@ -127,8 +127,11 @@ void closeApp(const std::wstring& folder) {
     for (HWND window = nullptr; (window = FindWindowExW(nullptr, window, L"T3Native", nullptr));) {
         DWORD process = 0;
         GetWindowThreadProcessId(window, &process);
-        if (std::find(processes.begin(), processes.end(), process) != processes.end())
+        if (std::find(processes.begin(), processes.end(), process) != processes.end()) {
+            // The first also closes an app that would only go to the tray on the second.
+            PostMessageW(window, RegisterWindowMessageW(L"T3Native.Quit"), 0, 0);
             PostMessageW(window, WM_CLOSE, 0, 0);
+        }
     }
     for (int i = 0; i < 50 && !running(folder).empty(); ++i) Sleep(100);
     for (const DWORD process : running(folder)) {
