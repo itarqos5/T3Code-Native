@@ -575,6 +575,8 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             const int hovered = hitAt(window, lparam);
             if (hovered != state.hovered) {
                 state.hovered = hovered;
+                // The pointer is on the mic: a click is likely, and starting takes a while.
+                if (hovered >= 0 && state.frame.hits[hovered].action == ui::Action::Voice) warmVoice();
                 redraw(window);
             }
             return 0;

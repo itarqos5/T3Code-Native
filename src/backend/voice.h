@@ -19,6 +19,9 @@ std::wstring folder();
 // events:  {type: trust|listening|text|error|done, text}
 void dictate(const json::Value& request, const std::function<bool(const json::Value&)>& emit);
 
+// Gets the hidden session ready for a click that is about to come. Never answers the trust question.
+void warm();
+
 void release(const std::string& run);  // Lets go of Space; the transcript follows.
 
 }  // namespace voice

@@ -1954,4 +1954,14 @@ void selectAllChat(HWND window) {
 
 void keepSettings() { saveSettings(); }
 
+void warmVoice() {
+    static ULONGLONG asked = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (!state.dictation.id.empty() || ui::composerProvider(state.model) != ui::kClaude ||
+        (asked && now - asked < 20000))
+        return;
+    asked = now;
+    post(L"/voice/warm");
+}
+
 }  // namespace app

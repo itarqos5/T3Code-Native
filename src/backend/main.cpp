@@ -79,6 +79,10 @@ bool routeLibrary(SOCKET client, const std::string& line, const std::string& bod
         agent::stop(input["run"].str());
         return reply(json::Value::object());
     }
+    if (line == "POST /voice/warm HTTP/1.1") {
+        voice::warm();
+        return reply(json::Value::object());
+    }
     if (line == "POST /voice/stop HTTP/1.1") {
         voice::release(input["run"].str());
         return reply(json::Value::object());
