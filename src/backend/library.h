@@ -21,6 +21,9 @@ std::string locate(const std::string& source, const std::string& id);  // A sess
 // The commands and helpers a Claude session started that haven't finished, oldest first:
 // [{what, since, background}]. Reads only what was added to the file since the last call.
 json::Value unfinished(const std::string& file, long long started);
+// What a Claude session's subagents are doing or did: {agents: [{call, type, running, done, since,
+// until, steps, recent, report}]}. call is the id of the step that started one.
+json::Value agents(const std::string& session);
 // Calls with every message OpenCode keeps: its id and its JSON.
 void openCodeMessages(const std::function<void(const std::string&, const std::string&)>& each);
 json::Value codexModels();  // The models Codex offers this account.

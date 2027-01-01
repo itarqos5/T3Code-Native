@@ -526,6 +526,13 @@ void readMessages(std::vector<Value>& out, uintmax_t& from, const std::string& s
                      {"file_path", "description", "command", "pattern", "path", "url"})
                     if (what.empty()) what = part["input"][key].str();
                 const std::string& name = part["name"].str();
+                if (name == "Agent" || name == "Task") {  // A subagent has a card of its own.
+                    const std::string& about = part["input"]["description"].str();
+                    const size_t before = out.size();
+                    push(out, "agent", about.empty() ? "Subagent" : about, time);
+                    if (out.size() > before) out.back().set("call", part["id"].str());
+                    continue;
+                }
                 step(out, what.empty() ? name : name + "  " + what, time);
             }
         });
@@ -858,6 +865,92 @@ json::Value unfinished(const std::string& file, long long started) {
     return list;
 }
 
+json::Value agents(const std::string& id) {
+    Value list = Value::array();
+    Value result = Value::object();
+    const bool plain = !id.empty() && std::all_of(id.begin(), id.end(), [](unsigned char c) {
+        return std::isalnum(c) || c == '-' || c == '_';
+    });
+    const std::string file = plain ? locate("claude", id) : std::string();
+    if (file.empty()) {
+        result.set("agents", std::move(list));
+        return result;
+    }
+
+    // Each subagent writes a conversation of its own beside the session's; only what was added
+    // since the last look is read.
+    struct Seen {
+        uintmax_t end = 0;
+        long long since = 0, until = 0;
+        int steps = 0;
+        std::vector<std::string> recent;
+        std::string report, stop;
+    };
+    static std::mutex reading;
+    static std::map<std::string, Seen> seen;
+    const std::lock_guard guard(reading);
+    if (seen.size() > 400) seen.clear();
+
+    const bool open = live::running(id);
+    std::error_code error;
+    const fs::path folder = fromUtf8(file).replace_extension() / "subagents";
+    for (const auto& entry : fs::directory_iterator(folder, error)) {
+        const std::string name = utf8(entry.path().filename());
+        if (!name.ends_with(".meta.json")) continue;
+        const Value meta = json::parse(slice(entry.path(), 1 << 16, false));
+        const std::string& call = meta["toolUseId"].str();
+        if (call.empty()) continue;
+        const fs::path log = folder / fromUtf8(name.substr(0, name.size() - 10) + ".jsonl");
+        Seen& agent = seen[utf8(log)];
+        std::error_code missing;
+        const uintmax_t size = fs::file_size(log, missing);
+        if (missing) continue;
+        if (size < agent.end) agent = {};
+        if (size > agent.end)
+            agent.end = eachRecord(log, agent.end, "\"assistant\"", "\"type\":\"api-request", [&](const Value& line) {
+                if (line["type"].str() != "assistant") return;
+                const long long time = isoMs(line["timestamp"].str());
+                if (!agent.since) agent.since = time;
+                agent.until = time;
+                agent.stop = line["message"]["stop_reason"].str();
+                for (const Value& part : line["message"]["content"].items) {
+                    if (part["type"].str() == "text") agent.report = part["text"].str();
+                    if (part["type"].str() != "tool_use") continue;
+                    std::string what;
+                    for (const char* key : {"file_path", "description", "command", "pattern", "path", "url"})
+                        if (what.empty()) what = part["input"][key].str();
+                    const std::string& tool = part["name"].str();
+                    std::vector<Value> one;
+                    step(one, what.empty() ? tool : tool + "  " + what, time);
+                    if (one.empty()) continue;
+                    ++agent.steps;
+                    agent.recent.push_back(one.front()["text"].str());
+                    if (agent.recent.size() > 12) agent.recent.erase(agent.recent.begin());
+                }
+            });
+        const bool done = meta["finished"].truth() || agent.stop == "end_turn";
+        // A session that isn't open may still be a reply this app is running.
+        const auto written = fs::last_write_time(log, missing);
+        const bool fresh = !missing && fs::file_time_type::clock::now() - written < std::chrono::seconds(90);
+
+        Value recent = Value::array();
+        for (const std::string& text : agent.recent) recent.add(Value(text));
+        std::string report = done ? agent.report : std::string();
+        if (report.size() > 4000) {
+            size_t cut = 4000;
+            while (cut > 0 && (report[cut] & 0xC0) == 0x80) --cut;
+            report.resize(cut);
+        }
+        Value row = Value::object();
+        row.set("call", call).set("type", meta["agentType"].str()).set("running", !done && (open || fresh));
+        row.set("done", done).set("since", agent.since).set("until", agent.until).set("steps", agent.steps);
+        row.set("recent", std::move(recent)).set("report", std::move(report));
+        list.add(std::move(row));
+    }
+    result.set("agents", std::move(list));
+    return result;
+}
+
 void openCodeMessages(const std::function<void(const std::string&, const std::string&)>& each) {
     std::error_code error;
     for (const auto& entry : fs::directory_iterator(openCodeFolder(), error)) {
@@ -1048,6 +1141,7 @@ json::Value messages(const std::string& source, const std::string& id, bool tail
             Value shown = Value::object();
             shown.set("role", message["role"].str()).set("text", std::move(text));
             shown.set("time", message["time"].integer());
+            if (!message["call"].str().empty()) shown.set("call", message["call"].str());
             list.add(std::move(shown));
         }
         Value resume = Value::object();

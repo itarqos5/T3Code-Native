@@ -184,11 +184,14 @@ struct Translator {
         Value value = event("tool", shorten(what.empty() ? name : name + "  " + what));
         if (!id.empty() && (name == "Bash" || name == "PowerShell" || name == "Agent" || name == "Task"))
             value.set("id", id);
+        if (name == "Agent" || name == "Task") value.set("agent", true);
         out(value);
     }
 
     void claudeLine(const Value& line) {
         const std::string& type = line["type"].str();
+        // What a subagent says and does belongs on its card, not in the reply.
+        if (!line["parent_tool_use_id"].str().empty()) return;
         if (type == "system" && line["subtype"].str() == "init") {
             session = line["session_id"].str();
         } else if (type == "stream_event") {
