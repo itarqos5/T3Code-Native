@@ -2,6 +2,8 @@
 
 #include "agent_browser.h"
 #include "app.h"
+
+#include "claude_models.h"
 #include "attach.h"
 
 #include <map>
@@ -1451,11 +1453,8 @@ void loadSettings() {
 
 void start(HWND window) {
     ui::Model& model = state.model;
-    model.models[ui::kClaude] = {{"", "Default model"},
-                                 {"claude-fable-5-2", "Fable 5.2"},
-                                 {"claude-opus-5-6", "Opus 5.6"},
-                                 {"claude-sonnet-5-6", "Sonnet 5.6"},
-                                 {"claude-haiku-5-5", "Haiku 5.5"}};
+    model.models[ui::kClaude] = {{"", "Default model"}};
+    for (const claude::Model& one : claude::kModels) model.models[ui::kClaude].push_back({one.id, one.name});
     for (int p = ui::kCodex; p < ui::kProviderCount; ++p) model.models[p] = {{"", "Default model"}};
     model.newThread = true;
     if (state.onboarded) model.screen = Screen::Main;

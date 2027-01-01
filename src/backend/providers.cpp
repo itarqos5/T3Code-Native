@@ -1,5 +1,7 @@
 #include "providers.h"
 
+#include "claude_models.h"
+
 #include <sstream>
 #include "process.h"
 
@@ -125,6 +127,10 @@ json::Value models(json::Value answer) {
     std::thread first([&] { open = listed(L"opencode", 24); });
     gravity = listed(L"agy", 16);
     first.join();
+    json::Value known = json::Value::array();
+    for (const claude::Model& model : claude::kModels)
+        known.add(json::Value::object().set("id", model.id).set("name", model.name));
+    answer.set("claude", std::move(known));
     answer.set("opencode", std::move(open)).set("antigravity", std::move(gravity));
     return answer;
 }
