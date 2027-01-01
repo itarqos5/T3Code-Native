@@ -34,6 +34,7 @@ Measured on one PC. The agents are programs of their own and use their own memor
 | --- | --- |
 | **Chat** | Streaming replies in any project folder, with model, effort and access settings, follow-ups and a message queue |
 | **`@`, `$` and `/`** | Menus as you type: the project's files, the agent's skills, and its commands and the app's |
+| **Several chats at once** | Each chat gets its own reply, so one agent can work while you write to another. Chats in the same project share its files |
 | **Plan mode** | Switch **Build** to **Plan** under the message box: the agent proposes, and starts only when you press **Build it** |
 | **Approvals** | Claude asks in the app before a command (and, with access on Restricted, before an edit): allow, always allow here, or deny |
 | **Rewind** | Put the files, and the conversation, back to before any message you sent from the app |
