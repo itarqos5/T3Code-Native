@@ -27,6 +27,7 @@ struct Reply {
     std::vector<Value> events;
     std::string thread;  // source + id, once it is known.
     std::string project;
+    std::string prompt;
     std::set<std::string> asking;  // Tools waiting to be allowed, by request.
     bool done = false;
     ULONGLONG ended = 0;
@@ -61,7 +62,7 @@ Response library_() {
         if (reply->done) continue;
         Value one = Value::object();
         one.set("run", run).set("thread", reply->thread).set("project", reply->project);
-        one.set("asking", !reply->asking.empty());
+        one.set("asking", !reply->asking.empty()).set("prompt", reply->prompt);
         running.add(std::move(one));
     }
     out.set("running", std::move(running));
@@ -109,6 +110,7 @@ Response send(const Value& input) {
     auto reply = std::make_shared<Reply>();
     reply->thread = source + id;
     reply->project = project;
+    reply->prompt = prompt;
     {
         const std::lock_guard guard(lock);
         const ULONGLONG now = GetTickCount64();
@@ -165,13 +167,36 @@ Response events(const Value& input) {
     return ok(Value::object().set("events", std::move(list)).set("done", done));
 }
 
+// A chat's newest messages. "have" is what the caller got last time: when nothing has changed,
+// only that is said, since a phone asks every few seconds.
+Response messages(const Value& input) {
+    constexpr size_t kNewest = 150, kBytes = 160 << 10;
+    Value all = library::messages(input["source"].str(), input["id"].str());
+    for (auto& member : all.members) {
+        if (member.first != "messages") continue;
+        auto& items = member.second.items;
+        size_t keep = 0, bytes = 0;
+        while (keep < items.size() && keep < kNewest) {
+            bytes += items[items.size() - 1 - keep]["text"].str().size();
+            if (keep > 0 && bytes > kBytes) break;
+            ++keep;
+        }
+        items.erase(items.begin(), items.end() - static_cast<std::ptrdiff_t>(keep));
+    }
+    unsigned long long hash = 14695981039346656037ull;
+    for (const char c : json::dump(all))
+        hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+    const std::string have = std::to_string(hash);
+    if (input["have"].str() == have) return ok(Value::object().set("same", true));
+    return ok(all.set("have", have));
+}
+
 }  // namespace
 
 Response handle(const std::string& target, const std::string& body) {
     if (target == "GET /peer/library") return library_();
     const Value input = json::parse(body);
-    if (target == "POST /peer/messages")
-        return ok(library::messages(input["source"].str(), input["id"].str(), input["tail"].truth()));
+    if (target == "POST /peer/messages") return messages(input);
     if (target == "POST /peer/send") return send(input);
     if (target == "POST /peer/events") return events(input);
     if (target == "POST /peer/type")  // Into a session open in a terminal.
