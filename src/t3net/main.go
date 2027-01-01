@@ -137,35 +137,6 @@ func serveProxy(listener net.Listener, token string, dial dialer) {
 	}
 }
 
-type whoIs func(ctx context.Context, address string) (string, error)
-
-// serveInbound passes other PCs' connections to the backend's listener for them.
-func serveInbound(listener net.Listener, token, target string, who whoIs) {
-	for {
-		conn, err := listener.Accept()
-		if err != nil {
-			return
-		}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			user, err := who(ctx, conn.RemoteAddr().String())
-			if err != nil {
-				conn.Close()
-				return
-			}
-			local, err := net.DialTimeout("tcp", target, 5*time.Second)
-			if err != nil {
-				conn.Close()
-				return
-			}
-			address, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
-			fmt.Fprintf(local, "%s %s %s\n", token, address, strings.Join(strings.Fields(user), "_"))
-			pipe(conn, conn, local)
-		}()
-	}
-}
-
 // run keeps this PC on the tailnet until ctx ends, reporting each change.
 func run(ctx context.Context, server *tsnet.Server, token, target string, leave <-chan struct{}, report func(state)) error {
 	if err := server.Start(); err != nil {

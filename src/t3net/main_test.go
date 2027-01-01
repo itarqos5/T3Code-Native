@@ -45,8 +45,10 @@ func TestTwoPCs(t *testing.T) {
 		first, _ := reader.ReadString('\n')
 		second, _ := reader.ReadString('\n')
 		heard <- first + second
-		io.WriteString(conn, "welcome\n")
-		reader.ReadString('\n') // Until the caller hangs up.
+		io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nwelcome")
+		for line := ""; line != "\r\n" && err == nil; {
+			line, err = reader.ReadString('\n') // The rest of the question.
+		}
 	}()
 
 	ctx, stop := context.WithTimeout(context.Background(), 90*time.Second)
@@ -107,7 +109,7 @@ func TestTwoPCs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fmt.Fprintf(conn, "%s %s:%s\nhello\n", tokenA, other.IP, Port)
+		fmt.Fprintf(conn, "%s %s:%s\nGET /peer/hello HTTP/1.1\r\nHost: peer\r\n\r\n", tokenA, other.IP, Port)
 		reader = bufio.NewReader(conn)
 		if line, _ := reader.ReadString('\n'); line == "OK\n" {
 			break
@@ -124,14 +126,15 @@ func TestTwoPCs(t *testing.T) {
 	case got := <-heard:
 		lines := strings.SplitN(got, "\n", 2)
 		words := strings.Fields(lines[0])
-		if len(words) != 3 || words[0] != tokenB || words[1] != mine.IP || lines[1] != "hello\n" {
+		if len(words) != 3 || words[0] != tokenB || words[1] != mine.IP || lines[1] != "GET /peer/hello HTTP/1.1\r\n" {
 			t.Fatalf("the backend heard %q", got)
 		}
 	case <-ctx.Done():
 		t.Fatal("the backend heard nothing")
 	}
-	if line, _ := reader.ReadString('\n'); line != "welcome\n" {
-		t.Fatalf("the answer was %q", line)
+	// An older app reads to the end, which only works if the connection closes by itself.
+	if answer, _ := io.ReadAll(reader); !strings.HasSuffix(string(answer), "welcome") {
+		t.Fatalf("the answer was %q", answer)
 	}
 }
 
