@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.IBinder;
+import android.os.PowerManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -23,6 +24,7 @@ public class WatchService extends Service {
 
     private static final String WATCHING = "watch", REPLIES = "replies";
     private Thread thread;
+    private PowerManager.WakeLock awake;  // Without it the phone sleeps through the news.
 
     static void start(Context context) {
         try {
@@ -50,8 +52,14 @@ public class WatchService extends Service {
                 REPLIES, "Replies", NotificationManager.IMPORTANCE_HIGH));
         SharedPreferences saved = getSharedPreferences("connect", MODE_PRIVATE);
         String name = saved.getString("pcName", "your PC");
-        startForeground(1, build(WATCHING, "Watching " + name, "You'll hear when a reply is done.",
+        startForeground(1, build(WATCHING, "Connected to " + name,
+                "Replies show up as notifications of their own.",
                 open(new Intent(this, MainActivity.class), 1)));
+        if (awake == null) {
+            awake = getSystemService(PowerManager.class)
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "t3connect:watch");
+            awake.acquire();
+        }
         if (thread == null) {
             thread = new Thread(this::watch, "watch");
             thread.start();
@@ -63,13 +71,15 @@ public class WatchService extends Service {
     public void onDestroy() {
         if (thread != null) thread.interrupt();
         thread = null;
+        if (awake != null) awake.release();
+        awake = null;
         super.onDestroy();
     }
 
     private void watch() {
         SharedPreferences saved = getSharedPreferences("connect", MODE_PRIVATE);
-        String pc = "";
-        long after = -1;
+        String pc = saved.getString("watched", "");
+        long after = saved.getLong("heard", -1);
         while (!Thread.currentThread().isInterrupted()) {
             String now = saved.getString("pc", null);
             if (now == null) break;
@@ -88,6 +98,7 @@ public class WatchService extends Service {
                 after = reply.optLong("last");
                 JSONArray list = reply.optJSONArray("notices");
                 for (int i = 0; list != null && i < list.length(); i++) tell(list.optJSONObject(i));
+                saved.edit().putString("watched", pc).putLong("heard", after).apply();
                 Thread.sleep(300);
             } catch (Peer.Forbidden e) {
                 break;
