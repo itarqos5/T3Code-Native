@@ -15,7 +15,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
 import android.util.Base64;
@@ -79,6 +81,8 @@ public class MainActivity extends Activity {
     // The open chat.
     private String source = "", chatId = "", title = "", project = "", have = "", run = "", prompt = "";
     private boolean inTerminal, sending, more, loaded;
+    // What the terminal is showing while it works, ahead of the history.
+    private String terminalStatus = "", terminalText = "", terminalDoing = "";
     private int limit = PAGE;
     private JSONArray history = new JSONArray();
     private final List<JSONObject> events = new ArrayList<>();
@@ -181,6 +185,44 @@ public class MainActivity extends Activity {
             requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
         }
         WatchService.start(this);
+        stayAwake();
+    }
+
+    /** Phones freeze apps in the background to save battery; ask once for this one not to be. */
+    private void stayAwake() {
+        if (saved.getBoolean("awake", false)) return;
+        saved.edit().putBoolean("awake", true).apply();
+        boolean huawei = Build.MANUFACTURER.equalsIgnoreCase("huawei")
+                || Build.MANUFACTURER.equalsIgnoreCase("honor");
+        new AlertDialog.Builder(this)
+                .setTitle("Let notifications arrive")
+                .setMessage(huawei
+                        ? "This phone closes apps in the background. Press Continue, allow the "
+                                + "battery question, then in the list that opens turn T3 Native "
+                                + "Connect off \"Manage automatically\" and switch all three on."
+                        : "This phone saves battery by pausing apps. Press Continue and allow the "
+                                + "battery question.")
+                .setPositiveButton("Continue", (d, w) -> {
+                    if (huawei) {
+                        open(new Intent().setClassName("com.huawei.systemmanager",
+                                "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"));
+                    }
+                    PowerManager power = getSystemService(PowerManager.class);
+                    if (!power.isIgnoringBatteryOptimizations(getPackageName())) {
+                        open(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:" + getPackageName())));
+                    }
+                })
+                .setNegativeButton("Not now", null)
+                .show();
+    }
+
+    private void open(Intent settings) {
+        try {
+            startActivity(settings);
+        } catch (RuntimeException ignored) {
+            // This phone doesn't have that screen.
+        }
     }
 
     // A debug build can be pointed at a stand-in instead of Tailscale, for testing.
@@ -566,7 +608,12 @@ public class MainActivity extends Activity {
             boolean on = !notifying();
             saved.edit().putBoolean("notify", on).apply();
             bell.setImageDrawable(new Icon(Icon.Kind.BELL, on ? Ui.ACCENT : Ui.DIM, ui.dp(22)));
-            if (on) watchForReplies(); else WatchService.stop(this);
+            if (on) {
+                saved.edit().remove("awake").apply();  // Ask about the battery again.
+                watchForReplies();
+            } else {
+                WatchService.stop(this);
+            }
             toast(on ? "Notifications on" : "Notifications off");
         });
         bar.addView(bell);
@@ -793,6 +840,7 @@ public class MainActivity extends Activity {
         sending = false;
         more = false;
         loaded = false;
+        terminalStatus = terminalText = terminalDoing = "";
         limit = PAGE;
         history = new JSONArray();
         events.clear();
@@ -1195,20 +1243,32 @@ public class MainActivity extends Activity {
     }
 
     private JSONObject wantedMessages() {
-        return json("source", source, "id", chatId, "have", have, "limit", limit);
+        return json("source", source, "id", chatId, "have", have, "limit", limit,
+                "screen", inTerminal);
     }
 
     private void tookMessages(JSONObject reply) {
         boolean first = !loaded;
         loaded = true;
+        JSONObject seen = reply.optJSONObject("screen");
+        String status = reply.optString("status"),
+                text = seen == null ? "" : seen.optString("text"),
+                doing = seen == null ? "" : seen.optString("activity");
+        boolean moved = !status.equals(terminalStatus) || !text.equals(terminalText)
+                || !doing.equals(terminalDoing);
+        terminalStatus = status;
+        terminalText = text;
+        terminalDoing = doing;
         if (reply.optBoolean("same")) {
-            if (first) draw();
+            if (first || moved) draw();
             return;
         }
         have = reply.optString("have");
         history = reply.optJSONArray("messages");
         if (history == null) history = new JSONArray();
         more = reply.optBoolean("more");
+        reply.remove("screen");
+        reply.remove("status");
         if (limit == PAGE) store.write(chatKey(), reply);
         draw();
     }
@@ -1220,7 +1280,9 @@ public class MainActivity extends Activity {
 
     private void loadMessages() {
         if (chatId.isEmpty()) return;
-        poll("POST", "/peer/messages", wantedMessages(), 2000, this::tookMessages, failed -> {
+        // Quickly while a terminal is working, so its words arrive as they are written.
+        int pause = inTerminal && terminalStatus.equals("busy") ? 600 : 2000;
+        poll("POST", "/peer/messages", wantedMessages(), pause, this::tookMessages, failed -> {
             // The next round tries again; say so only when there is nothing to show.
             if (!loaded && messages.getChildCount() <= 1) {
                 messages.removeAllViews();
@@ -1349,12 +1411,33 @@ public class MainActivity extends Activity {
             if (one != null)
                 out.add(new Item(role, one.optString("text"), null, role + one.optString("text")));
         }
-        if (!run.isEmpty() && asks.isEmpty()) out.add(new Item("typing", "", null, "typing"));
+        if (!terminalText.isEmpty() && !written(terminalText))
+            out.add(new Item("assistant", terminalText, null, "assistant" + terminalText));
+        if (!terminalDoing.isEmpty())
+            out.add(new Item("doing", terminalDoing, null, "doing" + terminalDoing));
+        if (!run.isEmpty() && asks.isEmpty() || inTerminal && terminalStatus.equals("busy"))
+            out.add(new Item("typing", "", null, "typing"));
         if (out.isEmpty()) {
             out.add(loaded || chatId.isEmpty() ? new Item("none", "", null, "none")
                     : new Item("loading", "", null, "loading"));
         }
         return out;
+    }
+
+    /** Whether the history already holds what the screen shows, markup and wrapping aside. */
+    private boolean written(String shownText) {
+        String part = plain(shownText);
+        if (part.length() > 60) part = part.substring(0, 60);
+        for (int i = history.length() - 1; i >= 0 && i >= history.length() - 8; i--) {
+            JSONObject one = history.optJSONObject(i);
+            if (one.optString("role").equals("assistant") && plain(one.optString("text")).contains(part))
+                return true;
+        }
+        return false;
+    }
+
+    private static String plain(String text) {
+        return text.replaceAll("[^\\p{L}\\p{N}]", "");
     }
 
     private View view(Item item) {
@@ -1388,6 +1471,8 @@ public class MainActivity extends Activity {
             }
             case "typing":
                 return new Dots(this);
+            case "doing":
+                return ui.line(item.text, 12.5f, Ui.DIM, ui.regular);
             case "earlier": {
                 TextView earlier = ui.text("Show earlier messages", 13, Ui.MUTED, ui.medium);
                 earlier.setGravity(Gravity.CENTER);
@@ -1467,15 +1552,9 @@ public class MainActivity extends Activity {
 
     private void drawAsk() {
         below.removeAllViews();
-        if (inTerminal) {
-            JSONArray sessions = library.optJSONArray("sessions");
-            for (int i = 0; sessions != null && i < sessions.length(); i++) {
-                JSONObject session = sessions.optJSONObject(i);
-                if (session.optString("id").equals(chatId) && session.optString("status").equals("waiting"))
-                    below.addView(ui.text("It is asking something in the terminal. Answer it on the PC.",
-                            13, Ui.WARNING, ui.regular));
-            }
-        }
+        if (inTerminal && terminalStatus.equals("waiting"))
+            below.addView(ui.text("It is asking something in the terminal. Answer it on the PC.",
+                    13, Ui.WARNING, ui.regular));
         if (asks.isEmpty()) return;
         JSONObject request = asks.get(0);
         String tool = request.optString("tool"), detail = request.optString("detail");
