@@ -14,6 +14,7 @@
 
 #include "json.h"
 #include "process.h"
+#include "remote.h"
 
 namespace tailnet {
 namespace {
@@ -120,6 +121,9 @@ const char* admit(const std::string& address, const std::string& login, const st
 
 // Writes the carried t3net.exe out, unless that exact one is there already.
 fs::path unpack() {
+    // Tests stand in for Tailscale with a helper of their own.
+    if (const std::wstring other = process::environment(L"T3N_NET_HELPER"); !other.empty())
+        return other;
     const HRSRC found = FindResourceW(nullptr, MAKEINTRESOURCEW(kResource), MAKEINTRESOURCEW(10));
     const HGLOBAL loaded = found ? LoadResource(nullptr, found) : nullptr;
     if (!loaded) return {};
@@ -168,6 +172,29 @@ std::string readUntil(SOCKET socket, const char* end) {
 
 // ---- Answering other PCs ----
 
+bool isAllowed(const std::string& address, const std::string& login) {
+    const std::lock_guard guard(lock);
+    const auto it = allowed.find(address);
+    return it != allowed.end() && it->second.login == login;
+}
+
+// The bytes after the headers, as many as Content-Length says.
+std::string readBody(SOCKET socket, const std::string& request) {
+    const size_t header = request.find("\r\nContent-Length: ");
+    if (header == std::string::npos) return {};
+    const size_t length = std::min<size_t>(std::strtoul(request.c_str() + header + 18, nullptr, 10),
+                                           256 * 1024);
+    std::string body(length, '\0');
+    size_t got = 0;
+    while (got < length) {
+        const int n = recv(socket, body.data() + got, static_cast<int>(length - got), 0);
+        if (n <= 0) break;
+        got += static_cast<size_t>(n);
+    }
+    body.resize(got);
+    return body;
+}
+
 void answer(SOCKET client) {
     limit(client, 5000);
     const std::string from = readUntil(client, "\n");  // "<token> <address> <login>"
@@ -192,6 +219,16 @@ void answer(SOCKET client) {
             out.set("status", admit(address, login, computer));
             status = "200 OK";
             body = json::dump(out);
+        } else if (request.find(" /peer/") != std::string::npos) {
+            // The chats themselves: only for those let in.
+            if (!isAllowed(address, login)) {
+                status = "403 Forbidden";
+            } else {
+                const std::string line = request.substr(0, request.find("\r\n"));
+                auto answer = remote::handle(line.substr(0, line.rfind(' ')), readBody(client, request));
+                status = answer.status;
+                body = std::move(answer.body);
+            }
         }
         sendAll(client, "HTTP/1.1 " + status + "\r\nContent-Length: " + std::to_string(body.size()) +
                             "\r\nConnection: close\r\n\r\n" + body);
