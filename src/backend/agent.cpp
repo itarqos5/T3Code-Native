@@ -11,6 +11,7 @@
 
 #include "checkpoint.h"
 #include "library.h"
+#include "notices.h"
 #include "process.h"
 
 namespace agent {
@@ -116,7 +117,10 @@ std::string shorten(std::string s) {
     return s;
 }
 
-// The app's copies of attached files; nothing outside this folder is opened to the agent.
+std::set<std::string> halted;  // Runs that were stopped, which need no notice.
+
+}  // namespace
+
 std::filesystem::path attachmentsFolder() {
     wchar_t value[MAX_PATH];
     DWORD length = GetEnvironmentVariableW(L"T3N_DATA_DIR", value, MAX_PATH);
@@ -125,6 +129,8 @@ std::filesystem::path attachmentsFolder() {
     return length > 0 && length < MAX_PATH ? std::filesystem::path(value) / "T3Native" / "attachments"
                                            : std::filesystem::path();
 }
+
+namespace {
 
 // Codex takes pictures as arguments.
 std::string pictures(const Value& request) {
@@ -446,6 +452,7 @@ struct Translator {
 void stop(const std::string& run) {
     const std::lock_guard guard(lock);
     stopped.insert(run);
+    halted.insert(run);
 }
 
 void answer(const std::string& run, const std::string& request, bool allow) {
@@ -453,7 +460,9 @@ void answer(const std::string& run, const std::string& request, bool allow) {
     answers[run].emplace_back(request, allow);
 }
 
-void send(const Value& request, const std::function<bool(const Value&)>& emit) {
+namespace {
+
+void reply(const Value& request, const std::function<bool(const Value&)>& emit) {
     const int tool = toolOf(request["provider"].str());
     const std::string& run = request["run"].str();
     const std::string& project = request["project"].str();
@@ -607,6 +616,42 @@ void send(const Value& request, const std::function<bool(const Value&)>& emit) {
                         translator.session);
     }
     translator.out(event("done"));
+}
+
+}  // namespace
+
+// A reply, and the notices for when it wants something or is over.
+void send(const Value& request, const std::function<bool(const Value&)>& emit) {
+    const std::string& run = request["run"].str();
+    const char* from = run.starts_with("away-") ? "phone" : "app";
+    std::string source = request["thread"]["source"].str(), id = request["thread"]["id"].str();
+    const std::string& asked = request["prompt"].str();  // Without the paths of attached files.
+    const std::string about = notices::brief(asked.substr(0, asked.find("\n\nAttached files:\n")), 60);
+    std::string said;
+    bool failed = false;
+    reply(request, [&](const Value& event) {
+        const std::string& type = event["type"].str();
+        if (type == "session" && id.empty()) {
+            source = request["provider"].str(), id = event["id"].str();
+        } else if (type == "text") {
+            if (said.size() < 600) said += event["text"].str();
+        } else if (type == "tool" || type == "break") {
+            said.clear();  // The last words are the ones worth showing.
+        } else if (type == "error") {
+            failed = true;
+            said = event["text"].str();
+        } else if (type == "ask") {
+            notices::add(from, "Needs your approval: " + about,
+                         event["tool"].str() + ": " + notices::brief(event["detail"].str(), 160),
+                         source, id);
+        }
+        return emit(event);
+    });
+    {
+        const std::lock_guard guard(lock);
+        if (halted.erase(run)) return;
+    }
+    notices::add(from, (failed ? "Failed: " : "Finished: ") + about, notices::brief(said, 200), source, id);
 }
 
 }  // namespace agent

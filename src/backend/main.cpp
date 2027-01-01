@@ -17,6 +17,7 @@
 #include "library.h"
 #include "live.h"
 #include "voice.h"
+#include "notices.h"
 #include "providers.h"
 #include "usage.h"
 #include "tailnet.h"
@@ -62,6 +63,7 @@ bool routeLibrary(SOCKET client, const std::string& line, const std::string& bod
     if (line == "GET /diagnostics HTTP/1.1") return reply(providers::diagnostics());
 
     const json::Value input = json::parse(body);
+    if (line == "POST /watch HTTP/1.1") return reply(notices::watch(input["after"].integer(), 0));
     if (line == "POST /import HTTP/1.1") {
         std::vector<std::string> ids;
         for (const json::Value& id : input["sources"].items) ids.push_back(id.str());
