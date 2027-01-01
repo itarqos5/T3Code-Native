@@ -20,6 +20,21 @@ using json::Value;
 
 std::mutex lock;
 std::set<std::string> stopped;  // Runs the user asked to stop.
+std::set<std::string> replying;  // Sessions a reply is being written to.
+
+// Keeps two replies out of one session, such as one from this PC and one from a phone.
+struct Claim {
+    std::string session;
+    bool mine = false;
+    explicit Claim(const std::string& id) : session(id) {
+        const std::lock_guard guard(lock);
+        mine = session.empty() || replying.insert(session).second;
+    }
+    ~Claim() {
+        const std::lock_guard guard(lock);
+        if (mine && !session.empty()) replying.erase(session);
+    }
+};
 std::map<std::string, std::vector<std::pair<std::string, bool>>> answers;  // By run: request, allowed.
 
 std::vector<std::pair<std::string, bool>> answersFor(const std::string& run) {
@@ -453,6 +468,8 @@ void send(const Value& request, const std::function<bool(const Value&)>& emit) {
         return translator.error("That folder isn't in your project list.");
     const std::wstring program = process::find(kPrograms[tool]);
     if (program.empty()) return translator.error(std::string(kToolNames[tool]) + " isn't installed.");
+    const Claim claim(request["session"].str());
+    if (!claim.mine) return translator.error("This chat is already replying, maybe to your phone.");
     if (tool == kAntigravity && (program.ends_with(L".cmd") || prompt.size() > 24000))
         return translator.error(prompt.size() > 24000 ? "That message is too long for Antigravity."
                                                       : "Pick agy.exe in Settings, not a script.");
