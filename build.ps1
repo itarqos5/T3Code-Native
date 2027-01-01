@@ -45,4 +45,9 @@ if ($LASTEXITCODE) { Stop-Build $LASTEXITCODE }
 cmake --build $build
 if ($LASTEXITCODE) { Stop-Build $LASTEXITCODE }
 
+# Only the newest nightly installer is kept.
+$version = (Get-Content $versionFile -TotalCount 1).Trim()
+Get-ChildItem "$build\bin\T3Setup-*-nightly-*.exe" -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -ne "T3Setup-$version.exe" } | Remove-Item -Force
+
 if ($Run) { Start-Process "$build\bin\T3Native.exe" }
