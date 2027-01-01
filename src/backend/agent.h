@@ -2,6 +2,7 @@
 
 // Sends a message to Claude Code or Codex and streams the reply.
 
+#include <filesystem>
 #include <functional>
 #include <string>
 
@@ -14,6 +15,9 @@ namespace agent {
 // request: {run, provider, session, project, prompt, model, effort, access}
 // events:  {type: session|text|break|tool|error|done, text, id}
 void send(const json::Value& request, const std::function<bool(const json::Value&)>& emit);
+
+// Where the app's copies of attached files live.
+std::filesystem::path attachmentsFolder();
 
 void stop(const std::string& run);
 // The user's answer to an "ask" event of that run.

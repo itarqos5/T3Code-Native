@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -13,10 +15,13 @@
 #include <vector>
 
 #include "agent.h"
+#include "complete.h"
 #include "json.h"
 #include "library.h"
 #include "live.h"
+#include "notices.h"
 #include "process.h"
+#include "providers.h"
 
 namespace remote {
 namespace {
@@ -90,10 +95,92 @@ Response library_(const std::string& have) {
     return unlessKnown(std::move(out), have);
 }
 
-// request: {source, id, project, provider, prompt, access, plan}; source and id are empty for a
-// new chat, and provider is only read then.
+constexpr size_t kMostPicture = 6 << 20;
+
+// {name, data}: a picture from the phone, as base64. Answers with where it was put.
+Response upload(const Value& input) {
+    namespace fs = std::filesystem;
+    const std::string& text = input["data"].str();
+    std::string bytes;
+    bytes.reserve(text.size() / 4 * 3);
+    unsigned held = 0, bits = 0;
+    for (const char c : text) {
+        int value = -1;
+        if (c >= 'A' && c <= 'Z') value = c - 'A';
+        else if (c >= 'a' && c <= 'z') value = c - 'a' + 26;
+        else if (c >= '0' && c <= '9') value = c - '0' + 52;
+        else if (c == '+') value = 62;
+        else if (c == '/') value = 63;
+        else continue;
+        held = (held << 6 | static_cast<unsigned>(value)) & 0xffffff;
+        if ((bits += 6) >= 8) bytes += static_cast<char>(held >> (bits -= 8) & 0xff);
+    }
+    // Only pictures, told by how they start, under a name made here.
+    const char* ending = bytes.starts_with("\xFF\xD8\xFF") ? ".jpg"
+                         : bytes.starts_with("\x89PNG\r\n")  ? ".png"
+                                                             : nullptr;
+    if (!ending || bytes.size() > kMostPicture) return problem("That picture can't be sent.");
+    static unsigned long long number = 0;
+    const fs::path folder = agent::attachmentsFolder() /
+                            ("phone-" + std::to_string(GetTickCount64()) + "-" + std::to_string(++number));
+    std::error_code error;
+    fs::create_directories(folder, error);
+    const fs::path file = folder / (std::string("photo") + ending);
+    std::ofstream out(file, std::ios::binary);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    out.close();
+    if (!out) return problem("The PC couldn't save that picture.");
+    const std::u8string path = file.u8string();
+    return ok(Value::object().set("path", std::string(path.begin(), path.end())));
+}
+
+// The named files that really are the app's own copies.
+std::vector<std::string> attached(const Value& input) {
+    namespace fs = std::filesystem;
+    std::vector<std::string> files;
+    std::error_code error;
+    const std::wstring root = fs::weakly_canonical(agent::attachmentsFolder(), error).wstring() + L"\\";
+    for (const Value& entry : input["attachments"].items) {
+        const std::string& path = entry.str();
+        const fs::path file(std::u8string(path.begin(), path.end()));
+        if (files.size() < 10 && fs::weakly_canonical(file, error).wstring().starts_with(root) &&
+            fs::is_regular_file(file, error))
+            files.push_back(path);
+    }
+    return files;
+}
+
+// The message with its files named at the end, as the PC app writes it.
+std::string withFiles(std::string prompt, const std::vector<std::string>& files) {
+    if (files.empty()) return prompt;
+    if (prompt.empty()) prompt = "Look at the attached files.";
+    prompt += "\n\nAttached files:";
+    for (const std::string& file : files) prompt += "\n" + file;
+    return prompt;
+}
+
+// What can be chosen for each agent. Asking the tools takes seconds, so the answer is kept.
+Response options() {
+    static std::mutex guard;
+    static std::string kept;
+    static ULONGLONG made = 0;
+    const std::lock_guard hold(guard);
+    if (kept.empty() || GetTickCount64() - made > 5 * 60 * 1000) {
+        const Value all = providers::models(library::codexModels());
+        Value models = Value::object();
+        models.set("claude", Value(all["claude"])).set("codex", Value(all["models"]));
+        models.set("opencode", Value(all["opencode"])).set("antigravity", Value(all["antigravity"]));
+        kept = json::dump(Value::object().set("models", std::move(models)));
+        made = GetTickCount64();
+    }
+    return {"200 OK", kept};
+}
+
+// request: {source, id, project, provider, prompt, attachments, model, effort, access, plan};
+// source and id are empty for a new chat, and provider is only read then.
 Response send(const Value& input) {
-    const std::string& prompt = input["prompt"].str();
+    const std::vector<std::string> files = attached(input);
+    const std::string prompt = withFiles(input["prompt"].str(), files);
     if (prompt.empty() || prompt.size() > 100000) return problem("Write a message first.");
     const std::string& source = input["source"].str();
     const std::string& id = input["id"].str();
@@ -148,7 +235,10 @@ Response send(const Value& input) {
     Value request = Value::object();
     request.set("run", run).set("provider", provider).set("session", session);
     request.set("project", project).set("prompt", prompt);
-    request.set("model", input["model"].str()).set("effort", "").set("attachments", Value::array());
+    Value paths = Value::array();
+    for (const std::string& file : files) paths.add(file);
+    request.set("model", input["model"].str()).set("effort", input["effort"].str());
+    request.set("attachments", std::move(paths));
     request.set("access", std::clamp<long long>(input["access"].integer(), 0, 2));
     request.set("plan", input["plan"].truth());
     if (!id.empty())
@@ -228,7 +318,13 @@ Response handle(const std::string& target, const std::string& body) {
     if (target == "POST /peer/send") return send(input);
     if (target == "POST /peer/events") return events(input);
     if (target == "POST /peer/type")  // Into a session open in a terminal.
-        return ok(live::type(input["id"].str(), input["text"].str()));
+        return ok(live::type(input["id"].str(), withFiles(input["text"].str(), attached(input))));
+    if (target == "POST /peer/upload") return upload(input);
+    if (target == "GET /peer/options") return options();
+    if (target == "POST /peer/complete")  // What @, $ and / can offer.
+        return ok(complete::list(input["project"].str(), input["provider"].str()));
+    if (target == "POST /peer/watch")
+        return ok(notices::watch(input["after"].integer(), static_cast<int>(input["wait"].integer())));
     // Only replies started from away can be answered or stopped from away.
     const std::string& run = input["run"].str();
     if (target == "POST /peer/answer" || target == "POST /peer/stop") {

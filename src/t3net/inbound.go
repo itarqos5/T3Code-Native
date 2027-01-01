@@ -64,7 +64,11 @@ func relay(token, target string, who whoIs) http.Handler {
 			http.Error(out, "", http.StatusForbidden)
 			return
 		}
-		body, err := io.ReadAll(http.MaxBytesReader(out, in.Body, 256<<10))
+		most := int64(256 << 10)
+		if in.URL.Path == "/peer/upload" { // A picture from a phone.
+			most = 9 << 20
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(out, in.Body, most))
 		if err != nil {
 			http.Error(out, "", http.StatusRequestEntityTooLarge)
 			return

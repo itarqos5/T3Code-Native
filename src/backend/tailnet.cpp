@@ -180,10 +180,12 @@ bool isAllowed(const std::string& address, const std::string& login) {
 
 // The bytes after the headers, as many as Content-Length says.
 std::string readBody(SOCKET socket, const std::string& request) {
+    // Only a picture from a phone is big.
+    const size_t most = request.starts_with("POST /peer/upload ") ? 9u << 20 : 256u << 10;
     const size_t header = request.find("\r\nContent-Length: ");
     if (header == std::string::npos) return {};
     const size_t length = std::min<size_t>(std::strtoul(request.c_str() + header + 18, nullptr, 10),
-                                           256 * 1024);
+                                           most);
     std::string body(length, '\0');
     size_t got = 0;
     while (got < length) {
