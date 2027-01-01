@@ -42,6 +42,7 @@ Measured on one PC. The agents are programs of their own and use their own memor
 | **Diffs and Git** | Changed files with colored diffs; stage, commit, pull, push, switch or make branches |
 | **Terminal** | A real PowerShell in the project folder, under the chat (Ctrl+J) |
 | **Browser** | A preview beside the chat; links in replies open in it, Ctrl+click for your own browser |
+| **Agents in the browser** | Claude Code and Codex can open pages in it, read them, click, type, take screenshots and run scripts while you watch. Settings > Chat turns this off |
 | **Pull requests and issues** | The ones on GitHub for your projects, and check out a pull request. Needs the [GitHub CLI](https://cli.github.com) |
 | **Usage** | What each agent has used (requests and tokens by day and model), what it would have cost at API list prices, and how much of each plan's limit is left |
 | **Attachments** | Images and files by paperclip, Ctrl+V or drag and drop |
@@ -153,7 +154,7 @@ src/installer setup: the screens, and install.cpp which installs, updates and re
 ref           screenshots of T3 Code used as a design reference
 ```
 
-The app talks to the backend over `127.0.0.1:3091`. The backend only accepts requests that carry the app's own header, name that exact host and have no browser origin.
+The app talks to the backend over `127.0.0.1:3091`. The backend only accepts requests that carry the app's own header, name that exact host and have no browser origin. Agents reach the built-in browser through a named pipe that web pages and other PCs cannot open.
 
 For a running Claude Code session, the backend finds it through the files Claude Code keeps in `~/.claude/sessions`, and reaches it through its console window: it reads the screen for the status line and questions, and types your reply. That window has to stay open, and can be minimised.
 
