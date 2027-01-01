@@ -522,6 +522,9 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
         case WM_ACTIVATE:
             win.bar.active = LOWORD(wparam) != WA_INACTIVE;
             if (!win.bar.active) stopScrolling(window);
+            // A phone may have added chats while nobody was looking.
+            if (win.bar.active && !state.model.link.allowed.empty())
+                fetch(window, Kind::Library, L"GET", L"/library");
             updateSnow(window);
             redraw(window);
             break;
