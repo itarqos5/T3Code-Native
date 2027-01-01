@@ -529,6 +529,7 @@ void openThread(HWND window, int index) {
     model.newThread = index < 0;  // With nothing open, the screen offers a new thread.
     model.messages.clear();
     model.subagents.clear();
+    state.agentsStale = true;
     ++model.messagesVersion;
     model.openWork.clear();
     model.selectFrom = model.selectTo = {};
@@ -1213,6 +1214,16 @@ void act(HWND window, Action action, int arg) {
             usageAction(window, action, arg);
             if (action == Action::UsageAllow) saveSettings();
             break;
+        case Action::ToggleAgents:
+            model.pane = model.pane == ui::Pane::Agents ? ui::Pane::None : ui::Pane::Agents;
+            model.paneScroll = 0;
+            break;
+        case Action::PickAgent:
+            if (arg < static_cast<int>(model.subagents.size())) {
+                const std::string& call = model.subagents[arg].call;
+                model.openAgent = model.openAgent == call ? std::string() : call;
+            }
+            break;
         case Action::ToggleDiff:
         case Action::ClosePane:
         case Action::GitRefresh:
@@ -1682,12 +1693,17 @@ void onReply(HWND window, const Reply& reply) {
             if (!ok || model.thread < 0 || reply.tag != keyOf(model.threads[model.thread])) break;
             model.subagents.clear();
             for (const json::Value& a : answer["agents"].items) {
-                model.subagents.push_back({a["call"].str(), a["type"].str(), a["report"].str(),
+                model.subagents.push_back({a["call"].str(), a["type"].str(), a["about"].str(), a["report"].str(),
                                            a["running"].truth(), a["done"].truth(), a["since"].integer(),
                                            a["until"].integer(), static_cast<int>(a["steps"].integer())});
                 for (const json::Value& step : a["recent"].items)
                     model.subagents.back().recent.push_back(step.str());
             }
+            // The ones at work first, then the newest.
+            std::stable_sort(model.subagents.begin(), model.subagents.end(),
+                             [](const ui::Subagent& left, const ui::Subagent& right) {
+                                 return left.running != right.running ? left.running : left.since > right.since;
+                             });
             break;
         }
         case Kind::Live: {
@@ -1928,21 +1944,15 @@ void followSubagents(HWND window) {
     if (state.askingAgents || model.thread < 0) return;
     const ui::Thread& thread = model.threads[model.thread];
     if (ui::providerOf(thread.source) != ui::kClaude || thread.id.starts_with("new-")) return;
-    bool wanted = false;
-    for (const ui::Message& message : model.messages) {
-        if (message.role != ui::Role::Agent) continue;
-        const auto known = std::find_if(model.subagents.begin(), model.subagents.end(),
-                                        [&](const ui::Subagent& s) { return s.call == message.call; });
-        wanted |= known == model.subagents.end() || known->running;
-    }
-    if (!wanted) return;
-    // One that left no record is asked about less often.
+    static std::string askedFor;
     static ULONGLONG asked = 0;
     const bool busy = model.runningHere || ui::liveShown(model) ||
                       std::any_of(model.subagents.begin(), model.subagents.end(),
-                                  [](const ui::Subagent& s) { return s.running; });
-    if (!busy && !model.subagents.empty() && GetTickCount64() - asked < 30000) return;
+                                  [](const ui::Subagent& one) { return one.running; });
+    if (!state.agentsStale && askedFor == keyOf(thread) && !busy && GetTickCount64() - asked < 15000) return;
+    askedFor = keyOf(thread);
     asked = GetTickCount64();
+    state.agentsStale = false;
     state.askingAgents = true;
     json::Value body = json::Value::object();
     body.set("id", thread.id);

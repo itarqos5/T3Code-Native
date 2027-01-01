@@ -758,10 +758,10 @@ bool agentOpen(const Model& model, int index) {
            model.openWork.end();
 }
 
-float agentHeight(const Model& model, int index, float width) {
-    const Subagent* agent = subagentOf(model, model.messages[index]);
+// agent is null until its record has been read.
+float agentHeight(const Subagent* agent, bool open, float width) {
     float height = kAgentHeight;
-    if (agent && agentOpen(model, index)) {
+    if (agent && open) {
         height += 8 + agent->recent.size() * kAgentRow;
         if (agent->steps > static_cast<int>(agent->recent.size())) height += kAgentRow;
         if (!agent->report.empty())
@@ -771,15 +771,14 @@ float agentHeight(const Model& model, int index, float width) {
 }
 
 // What it was asked to do, how it is going, and when opened, its steps and what it reported.
-void agentCard(View& view, int index, float x, float y, float width, const SkRect& clip) {
+// A click on its head gives back action and arg; at is when it was started, if its record can't say.
+void agentCard(View& view, const Subagent* agent, const std::string& title, long long started, bool opened,
+               Action action, int arg, float x, float y, float width, const SkRect& clip) {
     SkCanvas& canvas = view.canvas;
-    const Model& model = view.model;
-    const Message& message = model.messages[index];
-    const Subagent* agent = subagentOf(model, message);
-    const bool open = agent && agentOpen(model, index);
-    const float height = agentHeight(model, index, width) - 8;
+    const bool open = agent && opened;
+    const float height = agentHeight(agent, open, width) - 8;
     const SkRect head = SkRect::MakeXYWH(x, y, width, kAgentHeight);
-    const bool hot = agent && view.hit(head, Action::ToggleWork, kAgentKeys + index, true, &clip);
+    const bool hot = agent && view.hit(head, action, arg, true, &clip);
     box(canvas, SkRect::MakeXYWH(x, y, width, height), 10, colors().card, colors().border);
     if (hot) round(canvas, head.makeInset(1, 1), 9, view.hover(colors().raised));
 
@@ -790,7 +789,7 @@ void agentCard(View& view, int index, float x, float y, float width, const SkRec
         const long long now = std::chrono::duration_cast<std::chrono::milliseconds>(
                                   std::chrono::system_clock::now().time_since_epoch())
                                   .count();
-        status = "Working  " + duration(std::max(0LL, now - (agent->since ? agent->since : message.at)));
+        status = "Working  " + duration(std::max(0LL, now - (agent->since ? agent->since : started)));
     } else if (agent) {
         status = agent->done ? "Done" : "Stopped";
         if (agent->until - agent->since >= 1000) status += " in " + duration(agent->until - agent->since);
@@ -798,7 +797,7 @@ void agentCard(View& view, int index, float x, float y, float width, const SkRec
     const float right = x + width - (agent ? 34.0f : 14.0f);
     textRight(canvas, status, right, y + 23, font(12.5f, running), running ? colors().accent : colors().muted);
     const float room = right - x - 44 - textWidth(status, font(12.5f, running)) - 12;
-    text(canvas, fit(message.text, font(13.5f, true), room), x + 40, y + 23, font(13.5f, true), colors().text);
+    text(canvas, fit(title, font(13.5f, true), room), x + 40, y + 23, font(13.5f, true), colors().text);
     std::string under = "Subagent";
     if (agent && !agent->type.empty()) under += "  \xC2\xB7  " + agent->type;
     if (agent && agent->steps)
@@ -829,6 +828,32 @@ void agentCard(View& view, int index, float x, float y, float width, const SkRec
 }
 
 }  // namespace
+
+void drawAgents(View& view, const SkRect& area) {
+    SkCanvas& canvas = view.canvas;
+    const Model& model = view.model;
+    const SkRect clip = SkRect::MakeLTRB(area.left() + 1, area.top() + 44, area.right(), area.bottom());
+    const float x = area.left() + 14, width = area.width() - 28;
+    view.frame.paneMax = 0;
+    if (model.subagents.empty()) {
+        text(canvas, "No subagents in this chat.", x, clip.top() + 24, font(13), colors().muted);
+        return;
+    }
+    canvas.save();
+    canvas.clipRect(clip);
+    float y = clip.top() + 6 - model.paneScroll;
+    for (size_t i = 0; i < model.subagents.size(); ++i) {
+        const Subagent& agent = model.subagents[i];
+        const bool open = agent.call == model.openAgent;
+        const float tall = agentHeight(&agent, open, width);
+        if (y + tall >= clip.top() && y <= clip.bottom())
+            agentCard(view, &agent, agent.about.empty() ? "Subagent" : agent.about, agent.since, open,
+                      Action::PickAgent, static_cast<int>(i), x, y, width, clip);
+        y += tall;
+    }
+    canvas.restore();
+    view.frame.paneMax = std::max(0.0f, y + model.paneScroll - clip.bottom() + 8);
+}
 
 std::string codeBlock(const std::string& message, int n) {
     const std::vector<std::string> rows = split(message);
@@ -930,7 +955,8 @@ float drawChat(View& view, float x, float top, float bottom, float width, float 
         }
         if (item.agent) {
             layouts[item.message] = {};
-            height += item.space + agentHeight(model, item.message, width);
+            height += item.space + agentHeight(subagentOf(model, model.messages[item.message]),
+                                               agentOpen(model, item.message), width);
             continue;
         }
         // Rebuild only the messages that changed; a streaming reply changes just the last one.
@@ -1005,8 +1031,13 @@ float drawChat(View& view, float x, float top, float bottom, float width, float 
         }
         if (item.agent) {
             at += item.space;
-            const float tall = agentHeight(model, item.message, width);
-            if (at + tall >= top && at <= bottom) agentCard(view, item.message, x, at, width, clip);
+            const Message& message = model.messages[item.message];
+            const Subagent* agent = subagentOf(model, message);
+            const bool opened = agentOpen(model, item.message);
+            const float tall = agentHeight(agent, opened, width);
+            if (at + tall >= top && at <= bottom)
+                agentCard(view, agent, message.text, message.at, opened, Action::ToggleWork,
+                          kAgentKeys + item.message, x, at, width, clip);
             at += tall;
             continue;
         }

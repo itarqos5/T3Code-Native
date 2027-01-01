@@ -298,8 +298,11 @@ void drawPane(View& view, const SkRect& area) {
     };
     if (shownProject(model) >= 0) tab(Pane::Diff, kDiff, "Diff", Action::ToggleDiff);
     tab(Pane::Browser, kGlobe, "Browser", Action::ToggleBrowser);
+    if (!model.subagents.empty() || model.pane == Pane::Agents)
+        tab(Pane::Agents, kSliders, "Agents", Action::ToggleAgents);
     view.iconButton(right - 38, y, kCross, Action::ClosePane);
     if (model.pane == Pane::Diff) drawDiff(view, area);
+    else if (model.pane == Pane::Agents) drawAgents(view, area);
     else drawBrowser(view, area);
 }
 

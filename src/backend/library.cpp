@@ -942,7 +942,8 @@ json::Value agents(const std::string& id) {
             report.resize(cut);
         }
         Value row = Value::object();
-        row.set("call", call).set("type", meta["agentType"].str()).set("running", !done && (open || fresh));
+        row.set("call", call).set("type", meta["agentType"].str()).set("about", meta["description"].str());
+        row.set("running", !done && (open || fresh));
         row.set("done", done).set("since", agent.since).set("until", agent.until).set("steps", agent.steps);
         row.set("recent", std::move(recent)).set("report", std::move(report));
         list.add(std::move(row));

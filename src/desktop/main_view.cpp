@@ -257,6 +257,8 @@ void header(View& view, float left, float width) {
     view.iconButton(end - 74, 12, kGlobe, Action::ToggleBrowser, model.pane == Pane::Browser);
     view.iconButton(end - 108, 12, kDiff, Action::ToggleDiff, model.pane == Pane::Diff);
     view.iconButton(end - 142, 12, kTerminal, Action::ToggleTerminal, model.terminalOpen);
+    const float extra = model.subagents.empty() ? 0.0f : 34.0f;
+    if (extra) view.iconButton(end - 176, 12, kSliders, Action::ToggleAgents, model.pane == Pane::Agents);
 
     const int index = shownProject(model);
     if (index < 0) {
@@ -267,12 +269,12 @@ void header(View& view, float left, float width) {
     badge(canvas, project.name, x, 18);
     const std::string name = fit(project.name, font(14, true), 220);
     text(canvas, name, x + 26, 31, font(14, true), colors().muted);
-    if (model.thread >= 0) view.iconButton(end - 176, 12, kArchive, Action::Archive);
+    if (model.thread >= 0) view.iconButton(end - 176 - extra, 12, kArchive, Action::Archive);
     const float slash = x + 38 + textWidth(name, font(14, true));
     text(canvas, "/", slash, 31, font(14), colors().dim);
     const SkFont title = font(14, true);
     const std::string current = model.thread >= 0 ? model.threads[model.thread].title : "New thread";
-    text(canvas, fit(current, title, end - slash - 212), slash + 18, 31, title, colors().text);
+    text(canvas, fit(current, title, end - slash - 212 - extra), slash + 18, 31, title, colors().text);
 }
 
 void panel(View& view, float x, float y) {
@@ -280,8 +282,21 @@ void panel(View& view, float x, float y) {
     const Model& model = view.model;
     const int index = shownProject(model);
     const bool git = !model.branch.empty();
-    box(canvas, SkRect::MakeXYWH(x, y, kPanelWidth, git ? 192.0f : 112.0f), 16, colors().card,
-        colors().border);
+    const float tall = git ? 192.0f : 112.0f;
+    box(canvas, SkRect::MakeXYWH(x, y, kPanelWidth, tall), 16, colors().card, colors().border);
+    if (!model.subagents.empty()) {  // A card of its own below: they are easy to miss in a long chat.
+        int working = 0;
+        for (const Subagent& s : model.subagents) working += s.running;
+        const SkRect card = SkRect::MakeXYWH(x, y + tall + 10, kPanelWidth, 44);
+        const bool hot = view.hit(card, Action::ToggleAgents);
+        box(canvas, card, 14, hot ? colors().raisedHover : colors().card, colors().border);
+        icon(canvas, kSliders, x + 19, card.top() + 14, 16, working ? colors().accent : colors().muted);
+        text(canvas, "Subagents", x + 45, card.top() + 27, font(13, true), colors().text);
+        const std::string count = working ? std::to_string(working) + " working"
+                                          : std::to_string(model.subagents.size());
+        textRight(canvas, count, x + kPanelWidth - 20, card.top() + 27, font(13),
+                  working ? colors().accent : colors().muted);
+    }
 
     float top = y + 8;
     const auto row = [&](Icon which, const std::string& label, Action action) {
@@ -582,7 +597,7 @@ void drawMain(View& view, float width, float height) {
     }
     // A pane beside the chat takes about half; in a narrow window it takes all of it.
     const bool paned = !model.pageShown() && model.pane != Pane::None &&
-                       (model.pane == Pane::Browser || shownProject(model) >= 0);
+                       (model.pane != Pane::Diff || shownProject(model) >= 0);
     float paneWidth = paned ? std::clamp((width - left) * 0.48f, 380.0f, 780.0f) : 0;
     if (paned && width - left - paneWidth < 420) paneWidth = width - left;
     const bool covered = paned && paneWidth >= width - left;

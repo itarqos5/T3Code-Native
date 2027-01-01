@@ -102,6 +102,7 @@ constexpr const char* kPlaceholder = "Ask anything. @ files, $ skills, / command
 
 void drawMain(View& view, float width, float height);
 void drawDiff(View& view, const SkRect& area);
+void drawAgents(View& view, const SkRect& area);  // Every subagent of the open conversation.
 void drawBrowser(View& view, const SkRect& area);
 void drawPane(View& view, const SkRect& area);  // The tabs, then whichever is chosen.
 void drawTerminal(View& view, const SkRect& area);

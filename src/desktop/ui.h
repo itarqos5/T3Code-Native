@@ -83,7 +83,7 @@ struct Message {
 
 // What one of the open conversation's subagents is doing, or did.
 struct Subagent {
-    std::string call, type, report;
+    std::string call, type, about, report;
     bool running = false, done = false;
     long long since = 0, until = 0;
     int steps = 0;
@@ -123,7 +123,7 @@ struct TextBox {
 };
 
 // What is open beside the chat.
-enum class Pane { None, Diff, Browser };
+enum class Pane { None, Diff, Browser, Agents };
 
 struct BrowserState {
     std::string address, title, error;
@@ -296,6 +296,7 @@ struct Model {
     bool resizing = false;      // The sidebar's edge is held.
     std::vector<Live> live;
     std::vector<Subagent> subagents;
+    std::string openAgent;  // The one opened in the Agents pane, by its call.
     Caret selectFrom, selectTo;  // Text selected in the chat.
     // What the viewed session is doing, read from it: its status line, and any question it asks.
     std::string activityOf, activity;
@@ -383,7 +384,7 @@ enum class Action {
     ToggleTerminal, TerminalRestart, TerminalClose,
     OpenPulls, OpenIssues, HubState, HubRefresh, HubOpen, HubCheckout,
     OpenUsage, UsageTab, UsageRange, UsageRefresh, UsageClose, UsageSwitch, UsageAllow,
-    FocusField, ToggleDiff, ClosePane, GitRefresh, GitOpenFile, GitStage, GitCommit, GitPull, GitPush,
+    ToggleAgents, PickAgent, FocusField, ToggleDiff, ClosePane, GitRefresh, GitOpenFile, GitStage, GitCommit, GitPull, GitPush,
 };
 
 struct Hit {

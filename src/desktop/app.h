@@ -62,6 +62,7 @@ struct Dictation {
 struct State {
     bool askingLive = false;
     bool askingAgents = false;
+    bool agentsStale = false;  // Ask again now: the chat was just opened.
     bool askingConnect = false;
     bool sawConnect = false;    // Asked at least once, to learn whether it is on.
     std::string connectReply;   // The last answer, to redraw only on news.
