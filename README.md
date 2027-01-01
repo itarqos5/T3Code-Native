@@ -68,13 +68,27 @@ And one of them snows.
 
 ## T3 Connect (in progress)
 
-Reach your PC from your other PCs, without touching the router.
+Reach your PC from your phone and your other PCs, without touching the router.
 
 <img src="docs/connect.png" width="900" alt="The T3 Connect page: this PC linked to a laptop and to a friend's PC">
 
-Turn it on from the **T3 Connect** page and sign in with Tailscale (by way of [t3native.vercel.app](https://t3native.vercel.app), whose source is in `website/`). Your other PCs running T3 Code Native appear there; press **Connect** on one and **Allow** on the other. Allowed PCs are listed with a **Remove** button. **Sign out** takes this PC off your Tailscale account and forgets who was allowed; to use another account, copy the sign-in link and open it in a private window. Seeing each other's chats is not built yet.
+Turn it on from the **T3 Connect** page and sign in with Tailscale (by way of [t3native.vercel.app](https://t3native.vercel.app), whose source is in `website/`). Your other PCs running T3 Code Native appear there; press **Connect** on one and **Allow** on the other. Allowed PCs are listed with a **Remove** button. **Sign out** takes this PC off your Tailscale account and forgets who was allowed; to use another account, copy the sign-in link and open it in a private window. Seeing another PC's chats from a PC is not built yet; from a phone it is.
 
 `src/t3net` puts the app on your Tailscale network using Tailscale's `tsnet` library, so there is nothing else to install. It is carried inside `T3Native.exe` and only runs while T3 Connect is on. Other PCs are answered on a listener separate from the app's own port. Tailscale's log upload is off.
+
+### T3 Native Connect, for Android
+
+The phone app runs no agents. It is a window onto the PC: your chats, what is open in a terminal, new chats, replies as they stream, **Allow** or **Deny** when an agent asks, and **Stop**. Android 10 or newer.
+
+1. On the PC, turn **T3 Connect** on and sign in.
+2. Install the APK on the phone, open it and sign in with the same Tailscale account.
+3. Tap your PC, then press **Allow** on the PC.
+
+The PC has to be on and awake, with T3 Code Native running (closed to the tray is fine). An allowed phone can run agents on the PC, so remove it on the T3 Connect page if you lose it. Messages from the phone start as **Restricted**, which asks before commands and edits.
+
+The app carries the same `t3net` helper as the PC, so no Tailscale app or VPN slot is needed on the phone. It only reaches the PC while it is open; it sends no notifications.
+
+`.\android\build.ps1` builds it into `build\android`, without Gradle. It needs the Android SDK (platform, build tools and NDK), a JDK and Go. The first build makes a signing key in `%USERPROFILE%\.t3native`; keep it, since an update only installs over an app signed with the same one. `-Emulator` makes a debuggable build that also runs on the x86_64 emulator.
 
 `go test` in `src/t3net` runs two nodes on a private test network and needs no account.
 
@@ -147,7 +161,7 @@ flowchart LR
     W["T3Native.exe<br>the window"] -- "127.0.0.1:3091" --> B["T3Native.exe --backend"]
     B --> A["Claude Code, Codex,<br>OpenCode, Antigravity"]
     B -. "while T3 Connect is on" .-> N["t3net<br>Tailscale"]
-    N <--> P["Your other PCs"]
+    N <--> P["Your phone and other PCs"]
 ```
 
 ```
@@ -156,6 +170,7 @@ src/backend   a small HTTP server that runs the agents and reads their history
 docs          the pictures in this file
 src/common    the JSON reader and writer both use
 src/t3net     the Tailscale helper, in Go
+android       T3 Native Connect, the phone app
 website       the site at t3native.vercel.app (Next.js): `npm install`, `npm run dev`
 src/installer setup: the screens, and install.cpp which installs, updates and removes
 ref           screenshots of T3 Code used as a design reference
