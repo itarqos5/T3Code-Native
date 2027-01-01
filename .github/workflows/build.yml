@@ -1,0 +1,57 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: App and setup (Windows)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: src/t3net/go.mod
+          cache-dependency-path: src/t3net/go.sum
+      - uses: actions/cache@v6
+        with:
+          path: third_party
+          key: third-party-${{ hashFiles('fetch-skia.ps1', 'fetch-webview2.ps1') }}
+      # -Out keeps VERSION as it is; only a release build on a developer's PC counts up.
+      - name: Build
+        run: ./build.ps1 -Out ci
+      - name: Test t3net
+        run: go test ./...
+        working-directory: src/t3net
+      - uses: actions/upload-artifact@v7
+        with:
+          name: T3Code-Native
+          path: |
+            build/ci/bin/T3Native.exe
+            build/ci/bin/T3Setup-*.exe
+
+  website:
+    name: Website
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - run: npm ci
+      - run: npm run build
