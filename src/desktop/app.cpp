@@ -514,9 +514,10 @@ void setMessages(const json::Value& answer) {
     for (const json::Value& m : answer["messages"].items) {
         const std::string& role = m["role"].str();
         model.messages.push_back({role == "user"   ? ui::Role::User
-                                  : role == "tool" ? ui::Role::Tool
-                                                   : ui::Role::Assistant,
-                                  m["text"].str(), m["time"].integer()});
+                                  : role == "tool"  ? ui::Role::Tool
+                                  : role == "agent" ? ui::Role::Agent
+                                                    : ui::Role::Assistant,
+                                  m["text"].str(), m["time"].integer(), m["call"].str()});
     }
 }
 
@@ -527,6 +528,7 @@ void openThread(HWND window, int index) {
     model.thread = index;
     model.newThread = index < 0;  // With nothing open, the screen offers a new thread.
     model.messages.clear();
+    model.subagents.clear();
     ++model.messagesVersion;
     model.openWork.clear();
     model.selectFrom = model.selectTo = {};
@@ -606,6 +608,9 @@ void apply(std::vector<ui::Message>& list, const std::string& type, const std::s
         breakNext = true;
     } else if (type == "tool") {
         list.push_back({ui::Role::Tool, text, nowMs()});
+    } else if (type == "agent") {  // "call id", a newline, then what it is for.
+        const size_t gap = text.find('\n');
+        list.push_back({ui::Role::Agent, text.substr(gap + 1), nowMs(), text.substr(0, gap)});
     } else if (type == "error") {
         list.push_back({ui::Role::Error, text});
     }
@@ -692,6 +697,11 @@ void onEvent(HWND window, const Reply& reply) {
             state.expired[state.run.provider] = true;
             model.accounts[state.run.provider] = {ui::Status::SignedOut, "Your sign-in expired"};
             addToRun("error", text + "\nUse Settings, then Providers, then Sign in.");
+            return;
+        }
+        if (type == "tool" && event["agent"].truth()) {
+            const size_t gap = text.find("  ");
+            addToRun("agent", event["id"].str() + "\n" + (gap == std::string::npos ? "Subagent" : text.substr(gap + 2)));
             return;
         }
         addToRun(type, text);
@@ -1667,6 +1677,19 @@ void onReply(HWND window, const Reply& reply) {
             if (ok && model.thread >= 0 && reply.tag == keyOf(model.threads[model.thread]))
                 setMessages(answer);
             break;
+        case Kind::Subagents: {
+            state.askingAgents = false;
+            if (!ok || model.thread < 0 || reply.tag != keyOf(model.threads[model.thread])) break;
+            model.subagents.clear();
+            for (const json::Value& a : answer["agents"].items) {
+                model.subagents.push_back({a["call"].str(), a["type"].str(), a["report"].str(),
+                                           a["running"].truth(), a["done"].truth(), a["since"].integer(),
+                                           a["until"].integer(), static_cast<int>(a["steps"].integer())});
+                for (const json::Value& step : a["recent"].items)
+                    model.subagents.back().recent.push_back(step.str());
+            }
+            break;
+        }
         case Kind::Live: {
             state.askingLive = false;
             if (!ok) break;
@@ -1899,7 +1922,35 @@ bool onPaletteKey(HWND window, WPARAM key) {
     return true;
 }
 
+// Reads what the open conversation's subagents are doing, while any might still change.
+void followSubagents(HWND window) {
+    ui::Model& model = state.model;
+    if (state.askingAgents || model.thread < 0) return;
+    const ui::Thread& thread = model.threads[model.thread];
+    if (ui::providerOf(thread.source) != ui::kClaude || thread.id.starts_with("new-")) return;
+    bool wanted = false;
+    for (const ui::Message& message : model.messages) {
+        if (message.role != ui::Role::Agent) continue;
+        const auto known = std::find_if(model.subagents.begin(), model.subagents.end(),
+                                        [&](const ui::Subagent& s) { return s.call == message.call; });
+        wanted |= known == model.subagents.end() || known->running;
+    }
+    if (!wanted) return;
+    // One that left no record is asked about less often.
+    static ULONGLONG asked = 0;
+    const bool busy = model.runningHere || ui::liveShown(model) ||
+                      std::any_of(model.subagents.begin(), model.subagents.end(),
+                                  [](const ui::Subagent& s) { return s.running; });
+    if (!busy && !model.subagents.empty() && GetTickCount64() - asked < 30000) return;
+    asked = GetTickCount64();
+    state.askingAgents = true;
+    json::Value body = json::Value::object();
+    body.set("id", thread.id);
+    fetch(window, Kind::Subagents, L"POST", L"/agents", json::dump(body), keyOf(thread));
+}
+
 void onLiveTimer(HWND window) {
+    if (!IsIconic(window) && state.model.screen == Screen::Main) followSubagents(window);
     if (state.askingLive || IsIconic(window) || state.model.screen != Screen::Main) return;
     state.askingLive = true;
     fetch(window, Kind::Live, L"GET", L"/live");

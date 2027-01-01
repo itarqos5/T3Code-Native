@@ -48,7 +48,7 @@ struct Thread {
     long long updated = 0;  // Unix milliseconds.
 };
 
-enum class Role { User, Assistant, Tool, Error };
+enum class Role { User, Assistant, Tool, Error, Agent };
 
 // Dictation: opening the microphone, recording, then waiting for the last words.
 enum class Voice { Off, Starting, Listening, Finishing };
@@ -78,6 +78,16 @@ struct Message {
     Role role = Role::Assistant;
     std::string text;
     long long at = 0;  // Milliseconds since 1970, 0 when unknown.
+    std::string call;  // For a subagent, the id of the step that started it.
+};
+
+// What one of the open conversation's subagents is doing, or did.
+struct Subagent {
+    std::string call, type, report;
+    bool running = false, done = false;
+    long long since = 0, until = 0;
+    int steps = 0;
+    std::vector<std::string> recent;  // Its latest steps.
 };
 
 // A message waiting for the agent to finish.
@@ -285,6 +295,7 @@ struct Model {
     bool dragging = false;      // The chat's scroll bar is held.
     bool resizing = false;      // The sidebar's edge is held.
     std::vector<Live> live;
+    std::vector<Subagent> subagents;
     Caret selectFrom, selectTo;  // Text selected in the chat.
     // What the viewed session is doing, read from it: its status line, and any question it asks.
     std::string activityOf, activity;

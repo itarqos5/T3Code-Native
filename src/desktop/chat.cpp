@@ -497,10 +497,12 @@ struct Item {
     std::string label;
     float space = 0;  // Above it.
     int group = -1;   // A row summing up a run of steps: its key in openWork.
+    bool agent = false;  // A subagent's card.
 };
 
 constexpr float kWaitHeight = 36;
 constexpr int kGroupKeys = 1 << 24;  // Keeps step groups apart from turns in openWork.
+constexpr int kAgentKeys = 2 << 24;  // ... and opened subagents apart from both.
 
 std::string duration(long long ms) {
     const long long seconds = ms / 1000;
@@ -553,7 +555,14 @@ std::vector<Item> itemsOf(const Model& model) {
         for (int i = start, shownUpTo = start; i < end; ++i) {
             const Role role = model.messages[i].role;
             if (role == Role::Tool && !model.showTools) continue;
-            if (fold && !open && i <= lastTool && role != Role::Error) continue;
+            if (fold && !open && i <= lastTool && role != Role::Error && role != Role::Agent) continue;
+            if (role == Role::Agent) {  // Never folded away.
+                Item card{i};
+                card.agent = true;
+                card.space = !items.empty() && !items.back().agent ? 10.0f : 0.0f;
+                items.push_back(std::move(card));
+                continue;
+            }
             // Steps in a row become one line that opens; a running turn keeps the latest in view.
             if (role == Role::Tool && i >= shownUpTo) {
                 int next = i;
@@ -711,6 +720,114 @@ void questionCard(View& view, float x, float y, float width, const SkRect& clip)
     }
 }
 
+const Subagent* subagentOf(const Model& model, const Message& message) {
+    for (const Subagent& s : model.subagents)
+        if (s.call == message.call) return &s;
+    return nullptr;
+}
+
+// A subagent's report as plain lines that fit, the first few of them.
+std::vector<std::string> wrapped(const std::string& text, const SkFont& f, float width, size_t most) {
+    std::vector<std::string> out;
+    std::string line, word;
+    const auto put = [&] {
+        if (word.empty()) return;
+        const std::string longer = line.empty() ? word : line + " " + word;
+        if (!line.empty() && textWidth(longer, f) > width) out.push_back(line), line = word;
+        else line = longer;
+        word.clear();
+    };
+    for (const char c : text) {
+        if (out.size() >= most) break;
+        if (c == ' ' || c == '\r' || c == '\n') put();
+        else word += c;
+        if (c == '\n' && !line.empty()) out.push_back(line), line.clear();
+    }
+    put();
+    if (!line.empty()) out.push_back(line);
+    if (out.size() > most) out.resize(most);
+    if (out.size() == most) out.back() += " \xE2\x80\xA6";
+    for (std::string& one : out) one = fit(one, f, width);
+    return out;
+}
+
+constexpr float kAgentHeight = 52, kAgentRow = 20;
+
+bool agentOpen(const Model& model, int index) {
+    return std::find(model.openWork.begin(), model.openWork.end(), kAgentKeys + index) !=
+           model.openWork.end();
+}
+
+float agentHeight(const Model& model, int index, float width) {
+    const Subagent* agent = subagentOf(model, model.messages[index]);
+    float height = kAgentHeight;
+    if (agent && agentOpen(model, index)) {
+        height += 8 + agent->recent.size() * kAgentRow;
+        if (agent->steps > static_cast<int>(agent->recent.size())) height += kAgentRow;
+        if (!agent->report.empty())
+            height += 10 + wrapped(agent->report, font(13), width - 32, 14).size() * kAgentRow;
+    }
+    return height + 8;
+}
+
+// What it was asked to do, how it is going, and when opened, its steps and what it reported.
+void agentCard(View& view, int index, float x, float y, float width, const SkRect& clip) {
+    SkCanvas& canvas = view.canvas;
+    const Model& model = view.model;
+    const Message& message = model.messages[index];
+    const Subagent* agent = subagentOf(model, message);
+    const bool open = agent && agentOpen(model, index);
+    const float height = agentHeight(model, index, width) - 8;
+    const SkRect head = SkRect::MakeXYWH(x, y, width, kAgentHeight);
+    const bool hot = agent && view.hit(head, Action::ToggleWork, kAgentKeys + index, true, &clip);
+    box(canvas, SkRect::MakeXYWH(x, y, width, height), 10, colors().card, colors().border);
+    if (hot) round(canvas, head.makeInset(1, 1), 9, view.hover(colors().raised));
+
+    const bool running = agent && agent->running;
+    icon(canvas, kSliders, x + 14, y + 18, 16, running ? colors().accent : colors().muted);
+    std::string status;
+    if (running) {
+        const long long now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  std::chrono::system_clock::now().time_since_epoch())
+                                  .count();
+        status = "Working  " + duration(std::max(0LL, now - (agent->since ? agent->since : message.at)));
+    } else if (agent) {
+        status = agent->done ? "Done" : "Stopped";
+        if (agent->until - agent->since >= 1000) status += " in " + duration(agent->until - agent->since);
+    }
+    const float right = x + width - (agent ? 34.0f : 14.0f);
+    textRight(canvas, status, right, y + 23, font(12.5f, running), running ? colors().accent : colors().muted);
+    const float room = right - x - 44 - textWidth(status, font(12.5f, running)) - 12;
+    text(canvas, fit(message.text, font(13.5f, true), room), x + 40, y + 23, font(13.5f, true), colors().text);
+    std::string under = "Subagent";
+    if (agent && !agent->type.empty()) under += "  \xC2\xB7  " + agent->type;
+    if (agent && agent->steps)
+        under += "  \xC2\xB7  " + std::to_string(agent->steps) + (agent->steps == 1 ? " step" : " steps");
+    if (running && !agent->recent.empty()) under += "  \xC2\xB7  " + agent->recent.back();
+    text(canvas, fit(under, font(12), width - 54), x + 40, y + 41, font(12), colors().muted);
+    if (agent) {
+        canvas.save();
+        canvas.rotate(open ? 0.0f : -90.0f, x + width - 18, y + 19);
+        icon(canvas, kChevronDown, x + width - 25, y + 12, 14, colors().muted);
+        canvas.restore();
+    }
+    if (!open) return;
+    line(canvas, x + 12, y + kAgentHeight + 0.5f, x + width - 12, y + kAgentHeight + 0.5f);
+    float at = y + kAgentHeight + 4;
+    const auto row = [&](const std::string& words, SkColor ink) {
+        text(canvas, fit(words, font(13), width - 32), x + 16, at + 14, font(13), ink);
+        at += kAgentRow;
+    };
+    if (agent->steps > static_cast<int>(agent->recent.size()))
+        row(std::to_string(agent->steps - static_cast<int>(agent->recent.size())) + " earlier steps", colors().dim);
+    for (const std::string& step : agent->recent) row(step, colors().muted);
+    if (!agent->report.empty()) {
+        at += 10;
+        for (const std::string& words : wrapped(agent->report, font(13), width - 32, 14))
+            row(words, colors().text);
+    }
+}
+
 }  // namespace
 
 std::string codeBlock(const std::string& message, int n) {
@@ -811,6 +928,11 @@ float drawChat(View& view, float x, float top, float bottom, float width, float 
             height += groupHeight;
             continue;
         }
+        if (item.agent) {
+            layouts[item.message] = {};
+            height += item.space + agentHeight(model, item.message, width);
+            continue;
+        }
         // Rebuild only the messages that changed; a streaming reply changes just the last one.
         const Message& message = model.messages[item.message];
         Layout& layout = layouts[item.message];
@@ -879,6 +1001,13 @@ float drawChat(View& view, float x, float top, float bottom, float width, float 
                 canvas.restore();
             }
             at += groupHeight;
+            continue;
+        }
+        if (item.agent) {
+            at += item.space;
+            const float tall = agentHeight(model, item.message, width);
+            if (at + tall >= top && at <= bottom) agentCard(view, item.message, x, at, width, clip);
+            at += tall;
             continue;
         }
         const Layout& layout = layouts[item.message];
