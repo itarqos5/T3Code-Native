@@ -219,7 +219,7 @@ float body(View& view, float x, float y, float column) {
         const std::string status =
             device.answer == "asking"        ? "Reaching it\xE2\x80\xA6"
             : device.answer == "pending"     ? "Waiting for Allow on that PC\xE2\x80\xA6"
-            : device.answer == "allowed"     ? "Allowed. Viewing its chats isn't built yet."
+            : device.answer == "allowed"     ? "Allowed. Viewing its chats from a PC isn't built yet."
             : device.answer == "denied"      ? "It said no."
             : device.answer == "unreachable" ? "Didn't answer. Is T3 Connect on there?"
             : device.online                  ? "Online \xC2\xB7 " + device.owner
@@ -288,7 +288,7 @@ void drawRequest(View& view, float width, float height) {
              card.top() + 44, font(17, true), colors().text);
     centered(canvas, fit("Signed in as " + person.login, font(13), 380), width / 2, card.top() + 72,
              font(13), colors().muted);
-    centered(canvas, "Only allow a device you know.", width / 2, card.top() + 100, font(13),
+    centered(canvas, "It can read your chats and run agents on this PC.", width / 2, card.top() + 100, font(13),
              colors().muted);
     view.button(SkRect::MakeXYWH(card.left() + 24, card.bottom() - 62, 180, 38), "Deny",
                 Action::ConnectDeny);
