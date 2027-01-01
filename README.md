@@ -43,7 +43,7 @@ Measured on one PC. The agents are programs of their own and use their own memor
 | **Attachments** | Images and files by paperclip, Ctrl+V or drag and drop |
 | **Reading** | Markdown, tables, highlighted code with copy buttons, clickable links, folded steps, text selection, middle-click scrolling |
 | **Speed** | Long chats show the newest messages first and load the rest behind them |
-| **Extras** | Command palette, resizable sidebar, one agent's chats at a time, voice input, themes |
+| **Extras** | Command palette, cards for Claude Code's subagents, resizable sidebar, one agent's chats at a time, voice input, themes |
 
 Not there yet: importing Antigravity's older chats. Voice input works with Claude only.
 
