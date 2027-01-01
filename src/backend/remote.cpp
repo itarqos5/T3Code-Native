@@ -3,6 +3,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -34,6 +36,7 @@ struct Reply {
 };
 
 std::mutex lock;  // Guards the replies.
+std::condition_variable news;  // A reply said something.
 std::map<std::string, std::shared_ptr<Reply>> replies;  // By run.
 constexpr ULONGLONG kKept = 10 * 60 * 1000;
 
@@ -46,11 +49,29 @@ bool isProvider(const std::string& name) {
 }
 
 Response ok(const Value& value) { return {"200 OK", json::dump(value)}; }
+
+// An answer a phone keeps asking for: when it is what the phone already has, only that is said.
+Response unlessKnown(Value value, const std::string& have) {
+    unsigned long long hash = 14695981039346656037ull;
+    for (const char c : json::dump(value))
+        hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+    const std::string now = std::to_string(hash);
+    if (have == now) return ok(Value::object().set("same", true));
+    return ok(value.set("have", now));
+}
 Response problem(const std::string& why) { return ok(Value::object().set("error", why)); }
 
 // Projects, chats, what is running, and which agents this PC has.
-Response library_() {
+Response library_(const std::string& have) {
     Value out = library::current();
+    // A phone lists the newest chats only, and has no use for where their files are.
+    for (auto& member : out.members) {
+        if (member.first != "threads") continue;
+        auto& rows = member.second.items;
+        if (rows.size() > 100) rows.resize(100);
+        for (Value& row : rows)
+            std::erase_if(row.members, [](const auto& one) { return one.first == "file"; });
+    }
     out.set("sessions", live::sessions()["sessions"]);
     Value agents = Value::array();
     for (int i = 0; i < 4; ++i)
@@ -66,7 +87,7 @@ Response library_() {
         running.add(std::move(one));
     }
     out.set("running", std::move(running));
-    return ok(out);
+    return unlessKnown(std::move(out), have);
 }
 
 // request: {source, id, project, provider, prompt, access, plan}; source and id are empty for a
@@ -142,6 +163,7 @@ Response send(const Value& input) {
             reply->events.push_back(event);
             if (type == "ask") reply->asking.insert(event["id"].str());
             if (type == "done") reply->done = true, reply->ended = GetTickCount64();
+            news.notify_all();
             return true;
         });
         const std::lock_guard guard(lock);  // It may have ended with an error alone.
@@ -149,17 +171,23 @@ Response send(const Value& input) {
             reply->events.push_back(Value::object().set("type", "done"));
             reply->done = true;
             reply->ended = GetTickCount64();
+            news.notify_all();
         }
     }).detach();
     return ok(Value::object().set("run", run));
 }
 
+// With "wait", the answer is held until there is something new to say, so words reach the
+// phone as they are written.
 Response events(const Value& input) {
-    const std::lock_guard guard(lock);
+    std::unique_lock guard(lock);
     const auto found = replies.find(input["run"].str());
     if (found == replies.end()) return problem("That reply is gone.");
-    const Reply& reply = *found->second;
+    const std::shared_ptr<Reply> held = found->second;  // It may be forgotten while waiting.
+    const Reply& reply = *held;
     const size_t from = static_cast<size_t>(std::max<long long>(0, input["from"].integer()));
+    const auto wait = std::chrono::milliseconds(std::clamp<long long>(input["wait"].integer(), 0, 15000));
+    news.wait_for(guard, wait, [&] { return reply.done || reply.events.size() > from; });
     Value list = Value::array();
     for (size_t i = from; i < reply.events.size() && list.items.size() < 500; ++i)
         list.add(Value(reply.events[i]));
@@ -167,35 +195,35 @@ Response events(const Value& input) {
     return ok(Value::object().set("events", std::move(list)).set("done", done));
 }
 
-// A chat's newest messages. "have" is what the caller got last time: when nothing has changed,
-// only that is said, since a phone asks every few seconds.
+// A chat's newest messages. A phone starts with a few and asks for more if they are wanted.
 Response messages(const Value& input) {
-    constexpr size_t kNewest = 150, kBytes = 160 << 10;
+    const long long asked = input["limit"].integer();
+    const size_t most = static_cast<size_t>(std::clamp<long long>(asked > 0 ? asked : 150, 10, 600));
+    const size_t budget = std::min<size_t>(most << 10, 400 << 10);
     Value all = library::messages(input["source"].str(), input["id"].str());
+    bool more = false;
     for (auto& member : all.members) {
         if (member.first != "messages") continue;
         auto& items = member.second.items;
         size_t keep = 0, bytes = 0;
-        while (keep < items.size() && keep < kNewest) {
+        while (keep < items.size() && keep < most) {
             bytes += items[items.size() - 1 - keep]["text"].str().size();
-            if (keep > 0 && bytes > kBytes) break;
+            if (keep > 0 && bytes > budget) break;
             ++keep;
         }
+        more = keep < items.size();
         items.erase(items.begin(), items.end() - static_cast<std::ptrdiff_t>(keep));
     }
-    unsigned long long hash = 14695981039346656037ull;
-    for (const char c : json::dump(all))
-        hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
-    const std::string have = std::to_string(hash);
-    if (input["have"].str() == have) return ok(Value::object().set("same", true));
-    return ok(all.set("have", have));
+    all.set("more", more);
+    return unlessKnown(std::move(all), input["have"].str());
 }
 
 }  // namespace
 
 Response handle(const std::string& target, const std::string& body) {
-    if (target == "GET /peer/library") return library_();
     const Value input = json::parse(body);
+    if (target == "GET /peer/library") return library_("");
+    if (target == "POST /peer/library") return library_(input["have"].str());
     if (target == "POST /peer/messages") return messages(input);
     if (target == "POST /peer/send") return send(input);
     if (target == "POST /peer/events") return events(input);
