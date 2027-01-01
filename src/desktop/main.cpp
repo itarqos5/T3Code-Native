@@ -13,6 +13,7 @@
 #include "agent_browser.h"
 #include "app.h"
 #include "notify.h"
+#include "update.h"
 #include "chat.h"
 #include "draw.h"
 #include "editor.h"
@@ -131,7 +132,7 @@ bool step() {
     moving |= glide(s.nav, static_cast<float>(m.settingsPage), dt, 22, 0.01f);
     const bool on[ui::kToggles] = {m.allProjects, m.panelOpen,  m.wideChat,   m.confirmRemove,
                                    m.animations,  m.snow,       m.agentBrowser, m.showTools,
-                                   m.flash,       m.sound,       m.notify,     m.tray,     m.enabled[0], m.enabled[1], m.enabled[2],
+                                   m.flash,       m.sound,       m.notify,     m.tray,     m.checkUpdates, m.enabled[0], m.enabled[1], m.enabled[2],
                                    m.enabled[3]};
     for (int i = 0; i < ui::kToggles; ++i)
         moving |= glide(s.toggles[i], on[i] ? 1.0f : 0.0f, dt, 20, 0.01f);
@@ -812,6 +813,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
         }
         case WM_TIMER:
             if (wparam == kLoginTimer) onLoginTimer(window);
+            if (wparam == kUpdateTimer) onUpdateTimer(window);
             if (wparam == kRunTimer) onRunTimer(window);
             if (wparam == kScrollTimer) onScrollTimer(window);
             if (wparam == kLiveTimer) onLiveTimer(window);
@@ -993,6 +995,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
                                 redraw(window);
                             }});
     loadSettings();
+    state.model.version = update::current();
     editor::setSendWithControl(state.model.sendKey == 1);
     applyTheme(window);
     state.model.motion.sidebar = state.model.sidebarOpen ? 1.0f : 0.0f;
@@ -1005,6 +1008,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     SetTimer(window, kLiveTimer, 1000, nullptr);
     SetTimer(window, kScreenTimer, 350, nullptr);
     SetTimer(window, kConnectTimer, 2000, nullptr);
+    // A first look for a new version once the app has settled. Tests stay off the network.
+    if (!win.offScreen || GetEnvironmentVariableW(L"T3N_UPDATE_AS", nullptr, 0))
+        SetTimer(window, kUpdateTimer, 5000, nullptr);
     ShowWindow(window, win.offScreen ? SW_SHOWNOACTIVATE : show);
     updateSnow(window);
 

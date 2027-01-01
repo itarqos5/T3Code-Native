@@ -25,6 +25,7 @@
 #include "draw.h"
 #include "editor.h"
 #include "notify.h"
+#include "update.h"
 
 namespace app {
 
@@ -118,7 +119,7 @@ std::vector<Flag> flags() {
     return {{"sidebar", &m.sidebarOpen}, {"panel", &m.panelOpen}, {"confirmRemove", &m.confirmRemove},
             {"wideChat", &m.wideChat}, {"allProjects", &m.allProjects}, {"animations", &m.animations},
             {"snow", &m.snow}, {"plan", &m.plan}, {"agentBrowser", &m.agentBrowser}, {"showTools", &m.showTools}, {"flash", &m.flash}, {"sound", &m.sound},
-            {"notify", &m.notify}, {"tray", &m.tray}, {"trayTold", &state.trayTold},
+            {"notify", &m.notify}, {"checkUpdates", &m.checkUpdates}, {"tray", &m.tray}, {"trayTold", &state.trayTold},
             {"claudeEnabled", &m.enabled[0]}, {"codexEnabled", &m.enabled[1]},
             {"opencodeEnabled", &m.enabled[2]}, {"antigravityEnabled", &m.enabled[3]}};
 }
@@ -336,6 +337,7 @@ void onVoice(const Reply& reply) {
 }
 
 std::string changesFor;  // The folder the line counts on screen belong to.
+std::string updateUrl, updateHash;  // Of the newer release's setup.
 
 void requestChanges(HWND window) {
     ui::Model& model = state.model;
@@ -1177,6 +1179,8 @@ void act(HWND window, Action action, int arg) {
             refreshDiagnostics(window);
             break;
         case Action::CloseSettings: model.screen = Screen::Main; break;
+        case Action::UpdateCheck: checkForUpdate(window); break;
+        case Action::UpdateInstall: installUpdate(window); break;
         case Action::SettingsPage:
             model.settingsPage = arg;
             model.pageScroll = 0;
@@ -1188,7 +1192,7 @@ void act(HWND window, Action action, int arg) {
             bool* values[ui::kToggles] = {
                 &model.allProjects, &model.panelOpen, &model.wideChat, &model.confirmRemove,
                 &model.animations,  &model.snow,      &model.agentBrowser, &model.showTools,
-                &model.flash,       &model.sound,       &model.notify,     &model.tray,     &model.enabled[0], &model.enabled[1], &model.enabled[2],
+                &model.flash,       &model.sound,       &model.notify,     &model.tray,     &model.checkUpdates, &model.enabled[0], &model.enabled[1], &model.enabled[2],
                 &model.enabled[3]};
             *values[arg] = !*values[arg];
             saveSettings();
@@ -1203,7 +1207,7 @@ void act(HWND window, Action action, int arg) {
             model.access = 1;
             editor::setSendWithControl(false);
             model.sidebarOpen = model.panelOpen = model.confirmRemove = model.animations = true;
-            model.showTools = model.flash = model.agentBrowser = model.notify = model.tray = true;
+            model.showTools = model.flash = model.agentBrowser = model.notify = model.tray = model.checkUpdates = true;
             for (bool& enabled : model.enabled) enabled = true;
             model.wideChat = model.allProjects = model.snow = model.sound = false;
             saveSettings();
@@ -1593,8 +1597,67 @@ void reopenThread(HWND window) {
     requestChanges(window);
 }
 
+void checkForUpdate(HWND window) {
+    if (state.model.updating) return;
+    state.model.updating = true;
+    state.model.updateNote = "Checking\xE2\x80\xA6";
+    update::check(window);
+}
+
+void installUpdate(HWND window) {
+    ui::Model& model = state.model;
+    if (model.updating || model.updateVersion.empty()) return;
+    if (state.run.active) {
+        model.error = model.updateNote = "Wait for the reply to finish first.";
+        return;
+    }
+    // A copy run from elsewhere can't be swapped by setup; its release page is the way.
+    if (!update::installed())
+        return openLink(window, "https://github.com/itarqos5/T3Code-Native/releases");
+    model.updating = true;
+    model.updateNote = "Downloading\xE2\x80\xA6";
+    update::install(window, model.updateVersion, updateUrl, updateHash);
+}
+
+void onUpdate(HWND window, const Reply& reply) {
+    ui::Model& model = state.model;
+    const json::Value answer = json::parse(reply.body);
+    const std::string& error = answer["error"].str();
+    if (reply.tag == "install") {
+        if (error.empty()) return;  // Setup is about to close this app.
+        model.updating = false;
+        model.error = model.updateNote = error;
+    } else {
+        model.updating = false;
+        const std::string before = model.updateVersion;
+        if (!error.empty()) {
+            model.updateNote = error;
+        } else if (answer["version"].str().empty()) {
+            model.updateNote = "You have the latest version.";
+        } else {
+            model.updateNote.clear();
+            model.updateVersion = answer["version"].str();
+            updateUrl = answer["url"].str();
+            updateHash = answer["sha256"].str();
+            if (before != model.updateVersion)
+                tell(window, "Update available", "Version " + model.updateVersion + " is ready to install.",
+                     "update");
+        }
+    }
+    redraw(window);
+}
+
+void onUpdateTimer(HWND window) {
+    SetTimer(window, kUpdateTimer, 6 * 60 * 60 * 1000, nullptr);
+    if (state.model.checkUpdates) checkForUpdate(window);
+}
+
 void openNotice(HWND window, const std::string& tag) {
     notify::raise(window);
+    if (tag == "update") {
+        run(window, Action::OpenSettings, 0);
+        return run(window, Action::SettingsPage, ui::kSettingsPages - 1);  // About.
+    }
     if (tag == "connect") return run(window, Action::OpenConnect, 0);
     const int index = threadOf(tag);
     if (index < 0) return;
@@ -1689,6 +1752,7 @@ void onReply(HWND window, const Reply& reply) {
     // T3 Connect's polling runs quietly beside everything else.
     if (reply.kind == Kind::Connect) return onConnect(window, reply);
     if (reply.kind == Kind::Asked) return onAsked(window, reply);
+    if (reply.kind == Kind::Update) return onUpdate(window, reply);
     ui::Model& model = state.model;
     const bool ok = reply.status == 200;
     const Screen before = model.screen;

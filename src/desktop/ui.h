@@ -231,10 +231,10 @@ enum class Screen { Accounts, Import, Main, Settings };
 enum class Theme { System, Dark, Light };
 
 enum class Setting {
-    AllProjects, Panel, WideChat, ConfirmRemove, Animations, Snow, AgentBrowser, ShowTools, Flash, Sound, Notify, Tray,
+    AllProjects, Panel, WideChat, ConfirmRemove, Animations, Snow, AgentBrowser, ShowTools, Flash, Sound, Notify, Tray, CheckUpdates,
     ClaudeEnabled, CodexEnabled, OpenCodeEnabled, AntigravityEnabled,
 };
-constexpr int kToggles = 16;
+constexpr int kToggles = 17;
 
 // Where things are on screen right now, on the way to where the model says they belong.
 // Progress values run from 0 to 1.
@@ -379,6 +379,11 @@ struct Model {
     bool sound = false;
     bool notify = true;  // Windows notifications while the window is elsewhere.
     bool tray = true;    // Closing the window leaves the app in the tray.
+    bool checkUpdates = true;
+    std::string version;        // This build's.
+    std::string updateVersion;  // A newer release, once one is found.
+    std::string updateNote;     // How the last check or download went.
+    bool updating = false;      // Checking or downloading.
     bool enabled[kProviderCount] = {true, true, true, true};
     int uiScale = 1;     // Index into the interface sizes.
     int textSize = 1;    // Index into the chat text sizes.
@@ -425,7 +430,7 @@ enum class Action {
     ToggleTerminal, TerminalRestart, TerminalClose,
     OpenPulls, OpenIssues, HubState, HubRefresh, HubOpen, HubCheckout,
     OpenUsage, UsageTab, UsageRange, UsageRefresh, UsageClose, UsageSwitch, UsageAllow,
-    ViewTurn, Rewind, AllChanges, AskAllow, AskAlways, AskDeny, PickSuggestion, TogglePlan, PlanBuild, PlanKeep,
+    ViewTurn, Rewind, AllChanges, AskAllow, AskAlways, AskDeny, PickSuggestion, TogglePlan, PlanBuild, PlanKeep, UpdateCheck, UpdateInstall,
     ToggleAgents, PickAgent, FocusField, ToggleDiff, ClosePane, GitRefresh, GitOpenFile, GitStage, GitCommit, GitPull, GitPush,
 };
 

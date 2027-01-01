@@ -212,11 +212,17 @@ void sidebar(View& view, float height) {
         top += 34;
     }
 
-    const SkRect list = SkRect::MakeLTRB(0, top, sidebarWidth - 1, height - 84);
+    const bool update = !model.updateVersion.empty();
+    const SkRect list = SkRect::MakeLTRB(0, top, sidebarWidth - 1, height - (update ? 122.0f : 84.0f));
     canvas.save();
     canvas.clipRect(list);
     sidebarList(view, list);
     canvas.restore();
+
+    if (update)
+        view.button(SkRect::MakeXYWH(10, height - 118, sidebarWidth - 21, 30),
+                    model.updating ? "Downloading\xE2\x80\xA6" : "Update to " + model.updateVersion,
+                    Action::UpdateInstall, 0, true, !model.updating);
 
     size_t settled = 0;
     for (const Thread& thread : model.threads) settled += archivedThread(model, thread);

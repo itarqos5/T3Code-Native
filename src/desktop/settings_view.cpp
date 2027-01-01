@@ -482,9 +482,22 @@ void diagnostics(Page& page) {
 }
 
 void about(Page& page) {
+    const Model& model = page.model();
     page.heading("T3 Code Native (T3++)");
-    page.group(4);
-    page.info("Version", "This build.", "0.2");
+    page.group(3);
+    page.info("Version", "This build.", model.version);
+    const bool found = !model.updateVersion.empty();
+    page.row("Updates",
+             !model.updateNote.empty() ? model.updateNote
+             : found                   ? "Version " + model.updateVersion + " is available."
+                                       : "New versions come from the project's GitHub releases.",
+             150);
+    page.button(130, found ? "Install update" : "Check now",
+                found ? Action::UpdateInstall : Action::UpdateCheck, 0, found, !model.updating);
+    page.next();
+    page.toggle("Check for updates", "When the app starts, and every few hours.", Setting::CheckUpdates);
+    page.y += 16;
+    page.group(3);
     page.info("Interface", "Native Win32 window, drawn with Skia.", "No web view");
     page.info("Backend", "Runs only while the app is open.", "127.0.0.1:3091");
     page.info("Based on", "The design of T3 Code by T3 Tools.", "MIT license");
