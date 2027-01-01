@@ -117,7 +117,16 @@ void ready(ICoreWebView2Controller* made) {
                                      if (onFocus) onFocus();
                                      return S_OK;
                                  }).Get(), &token);
+    // Console errors are kept for an agent that reads the page.
+    view->AddScriptToExecuteOnDocumentCreated(
+        L"(() => { const kept = window.__t3errors = []; const keep = t => kept.length < 30 && "
+        L"kept.push(String(t).slice(0, 300)); addEventListener('error', e => keep(e.message)); "
+        L"addEventListener('unhandledrejection', e => keep(e.reason)); const old = console.error; "
+        L"console.error = (...a) => { keep(a.join(' ')); old.apply(console, a); }; })()",
+        nullptr);
     starting = false;
+    // A size to lay pages out in, until the pane gives it one.
+    if (area.right <= area.left) controller->put_Bounds({0, 0, 1280, 800});
     fit();
     if (!waiting.empty()) go(waiting);
     waiting.clear();
@@ -195,6 +204,27 @@ void forward() {
 
 void reload() {
     if (view) view->Reload();
+}
+
+bool ready() { return view && !starting; }
+
+void devtools(const std::string& method, const std::string& params,
+              std::function<void(bool, std::string)> done) {
+    if (!view) return done(false, "The browser is not open.");
+    const HRESULT asked = view->CallDevToolsProtocolMethod(
+        widened(method).c_str(), widened(params).c_str(),
+        Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+            [done](HRESULT result, LPCWSTR answer) {
+                std::string text;
+                if (answer) {
+                    const int length = WideCharToMultiByte(CP_UTF8, 0, answer, -1, nullptr, 0, nullptr, nullptr);
+                    text.assign(length > 0 ? length - 1 : 0, '\0');
+                    WideCharToMultiByte(CP_UTF8, 0, answer, -1, text.data(), length, nullptr, nullptr);
+                }
+                done(SUCCEEDED(result), std::move(text));
+                return S_OK;
+            }).Get());
+    if (FAILED(asked)) done(false, "The browser refused that.");
 }
 
 void place(const RECT& where) {

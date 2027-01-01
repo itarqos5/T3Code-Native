@@ -28,6 +28,10 @@ void go(const std::string& address);
 void back();
 void forward();
 void reload();
+bool ready();  // Started, and able to take the calls below.
+// A Chrome DevTools Protocol call. done gets the JSON answer, or false and why.
+void devtools(const std::string& method, const std::string& params,
+              std::function<void(bool, std::string)> done);
 // Where to show it, in pixels; an empty rect hides it.
 void place(const RECT& area);
 void moved();  // The window moved, so popups need telling.
