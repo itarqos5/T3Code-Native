@@ -34,6 +34,7 @@ Measured on one PC. The agents are programs of their own and use their own memor
 | --- | --- |
 | **Chat** | Streaming replies in any project folder, with model, effort and access settings, follow-ups and a message queue |
 | **`@`, `$` and `/`** | Menus as you type: the project's files, the agent's skills, and its commands and the app's |
+| **Plan mode** | Switch **Build** to **Plan** under the message box: the agent proposes, and starts only when you press **Build it** |
 | **Approvals** | Claude asks in the app before a command (and, with access on Restricted, before an edit): allow, always allow here, or deny |
 | **Rewind** | Put the files, and the conversation, back to before any message you sent from the app |
 | **Turn diffs** | See just what one reply changed |
@@ -47,6 +48,8 @@ Measured on one PC. The agents are programs of their own and use their own memor
 | **Usage** | What each agent has used (requests and tokens by day and model), what it would have cost at API list prices, and how much of each plan's limit is left |
 | **Attachments** | Images and files by paperclip, Ctrl+V or drag and drop |
 | **Reading** | Markdown, tables, highlighted code with copy buttons, clickable links, folded steps, text selection, middle-click scrolling |
+| **Notifications** | A Windows notification when a reply finishes or needs you and the window is elsewhere. Closing the window leaves the app in the tray; Settings > General turns both off |
+| **Updates** | A newer release installs with one click, and the app opens again by itself |
 | **Speed** | Long chats show the newest messages first and load the rest behind them |
 | **Extras** | Command palette, cards for Claude Code's subagents, resizable sidebar, one agent's chats at a time, voice input, themes |
 
@@ -112,11 +115,14 @@ Downloads are on the [releases page](https://github.com/itarqos5/T3Code-Native/r
 
 Every `.\build.ps1` is a new nightly: `VERSION` goes from `1.0.0-nightly-0.1` to `0.2`, and after `0.9` to `1.0`. Test builds (`-Out`, `-Config Debug`) keep the number. The `1.0.0` in front only changes when you edit `VERSION`.
 
+The installed app asks GitHub for a newer release when it starts and every six hours. **Update** downloads that setup, checks it against the SHA-256 GitHub lists for it, installs it and opens the app again. Settings > About turns the check off. A copy run from a build folder opens the releases page instead.
+
 Setup compares its version with the installed one. A newer setup offers to update; an older one leaves the install as it is and says you have the latest version. A plain `1.0.0` counts as older than its nightlies.
 
 | Command | Effect |
 | --- | --- |
 | `T3Setup-<version>.exe --silent` | Install or update with no window, keeping earlier choices |
+| `T3Setup-<version>.exe --silent --relaunch` | The same, then open the app |
 | `Uninstall.exe --uninstall --silent` | Remove with no window |
 
 Setting `T3N_SETUP_TEST` to a folder keeps a test install's files, shortcuts and registry entries away from the real ones.
@@ -172,7 +178,7 @@ Settings, the project list and attachments are kept in `%APPDATA%\T3Native`. Con
 
 For turn diffs and rewind, each reply sent from the app takes a snapshot of the project before and after, in a Git store under `%APPDATA%\T3Native\checkpoints`. Your repository is not touched. It needs Git, and skips what the project ignores. Rewinding restores the whole folder, including later changes by you or another chat; what it replaces stays in that store, and a cut conversation is copied to `%APPDATA%\T3Native\rewound`. What you send goes to the agent you chose, as it would from its terminal.
 
-Two environment variables help while developing: `T3N_DATA_DIR` moves the data folder and `T3N_PORT` changes the port.
+These environment variables help while developing: `T3N_DATA_DIR` moves the data folder, `T3N_PORT` changes the port and `T3N_UPDATE_AS` makes the app check for updates as if it were another version.
 
 ## Credits
 
