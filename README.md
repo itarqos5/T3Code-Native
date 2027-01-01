@@ -78,7 +78,7 @@ Turn it on from the **T3 Connect** page and sign in with Tailscale (by way of [t
 
 ### T3 Native Connect, for Android
 
-The phone app runs no agents. It is a window onto the PC: your chats, what is open in a terminal, new chats, replies as they stream, **Allow** or **Deny** when an agent asks, and **Stop**. Android 10 or newer.
+The phone app runs no agents. It is a window onto the PC: your chats, what is open in a terminal, new chats, replies as they stream, **Allow** or **Deny** when an agent asks, and **Stop**. Send photos and screenshots, and pick the model, reasoning effort, plan mode and access for each message. It notifies you when a reply finishes or needs you. Android 10 or newer.
 
 1. On the PC, turn **T3 Connect** on and sign in.
 2. Install the APK on the phone, open it and sign in with the same Tailscale account.
@@ -86,7 +86,7 @@ The phone app runs no agents. It is a window onto the PC: your chats, what is op
 
 The PC has to be on and awake, with T3 Code Native running (closed to the tray is fine). An allowed phone can run agents on the PC, so remove it on the T3 Connect page if you lose it. Messages from the phone start as **Restricted**, which asks before commands and edits.
 
-The app carries the same `t3net` helper as the PC, so no Tailscale app or VPN slot is needed on the phone. It only reaches the PC while it is open; it sends no notifications.
+The app carries the same `t3net` helper as the PC, so no Tailscale app or VPN slot is needed on the phone. For notifications it stays connected in the background, with a small notice saying so; the bell on the chats screen turns that off. Some phones stop background apps to save battery, so allow this one to run if notifications arrive late.
 
 `.\android\build.ps1` builds it into `build\android`, without Gradle. It needs the Android SDK (platform, build tools and NDK), a JDK and Go. The first build makes a signing key in `%USERPROFILE%\.t3native`; keep it, since an update only installs over an app signed with the same one. `-Emulator` makes a debuggable build that also runs on the x86_64 emulator.
 
