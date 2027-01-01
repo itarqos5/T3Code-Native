@@ -17,6 +17,8 @@ HBRUSH brush = nullptr;
 COLORREF textColor = 0;
 COLORREF backColor = 0;
 COLORREF cueColor = 0;
+WPARAM taken = 0;       // A key the menu used, whose character must not follow.
+DWORD tokenStart = 0;  // Where the word found by token() begins.
 
 COLORREF toRef(unsigned rgb) { return RGB((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
 
@@ -25,6 +27,14 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
     const bool control = GetKeyState(VK_CONTROL) < 0;
     const bool shift = GetKeyState(VK_SHIFT) < 0;
     if (message == WM_KEYDOWN) {
+        if (!control && !shift && events.menu &&
+            (wparam == VK_UP || wparam == VK_DOWN || wparam == VK_RETURN || wparam == VK_TAB ||
+             wparam == VK_ESCAPE) &&
+            events.menu(wparam)) {
+            taken = wparam;
+            return 0;
+        }
+        taken = 0;
         if (wparam == VK_RETURN && !shift && control == sendWithControl) {
             events.send();
             return 0;
@@ -54,6 +64,9 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
         // Other editing combinations (copy, paste, undo) stay with the box.
         if (control && events.shortcut(wparam)) return 0;
     }
+    if (message == WM_CHAR && taken &&
+        (wparam == '\r' || wparam == '\n' || wparam == '\t' || wparam == VK_ESCAPE))
+        return 0;  // The menu had that key.
     if (message == WM_CHAR) {
         // Swallow the character that follows a key handled above.
         if (wparam == VK_ESCAPE) return 0;
@@ -70,6 +83,10 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
     if (message == WM_PASTE && events.paste && events.paste()) return 0;
     if (message == WM_DROPFILES) return SendMessageW(GetParent(window), message, wparam, lparam);
     const LRESULT result = DefSubclassProc(window, message, wparam, lparam);
+    if (events.moved && (message == WM_LBUTTONUP ||
+                         (message == WM_KEYUP && (wparam == VK_LEFT || wparam == VK_RIGHT ||
+                                                  wparam == VK_HOME || wparam == VK_END))))
+        events.moved();
     if (message == WM_PAINT && GetWindowTextLengthW(window) == 0) {  // The placeholder.
         HDC dc = GetDC(window);
         const HGDIOBJ old = SelectObject(dc, font);
@@ -163,6 +180,36 @@ void insert(const std::string& utf8) {
     std::wstring wide(size, L'\0');
     MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), size);
     SendMessageW(box, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(wide.c_str()));
+}
+
+char token(std::string& word) {
+    DWORD from = 0, to = 0;
+    SendMessageW(box, EM_GETSEL, reinterpret_cast<WPARAM>(&from), reinterpret_cast<LPARAM>(&to));
+    if (from != to) return 0;
+    std::wstring all(GetWindowTextLengthW(box) + 1, L'\0');
+    all.resize(GetWindowTextW(box, all.data(), static_cast<int>(all.size())));
+    if (to > all.size()) return 0;
+    DWORD start = to;
+    while (start > 0 && !iswspace(all[start - 1])) --start;
+    if (start == to) return 0;
+    const wchar_t first = all[start];
+    if (first != L'@' && first != L'$' && !(first == L'/' && start == 0)) return 0;
+    const std::wstring typed = all.substr(start, to - start);
+    if (first == L'/' && typed.find(L'/', 1) != std::wstring::npos) return 0;  // A path.
+    tokenStart = start;
+    const int size = WideCharToMultiByte(CP_UTF8, 0, typed.data(), static_cast<int>(typed.size()),
+                                         nullptr, 0, nullptr, nullptr);
+    word.assign(size, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, typed.data(), static_cast<int>(typed.size()), word.data(), size,
+                        nullptr, nullptr);
+    return static_cast<char>(first);
+}
+
+void replaceToken(const std::string& utf8) {
+    DWORD from = 0, to = 0;
+    SendMessageW(box, EM_GETSEL, reinterpret_cast<WPARAM>(&from), reinterpret_cast<LPARAM>(&to));
+    SendMessageW(box, EM_SETSEL, tokenStart, to);
+    insert(utf8);
 }
 
 int lines() {
