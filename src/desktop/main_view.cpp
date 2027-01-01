@@ -93,11 +93,19 @@ void sidebarList(View& view, const SkRect& clip) {
             text(canvas, fit(project, font(12), width - 110), 40, y + 21.5f, font(12),
                  colors().muted);
             bool asking = false;
-            if (!model.asks.empty() && model.askingKey == thread.source + thread.id) {
+            const std::string key = thread.source + thread.id;
+            const auto among = [&](const std::vector<std::string>& keys) {
+                return std::find(keys.begin(), keys.end(), key) != keys.end();
+            };
+            if (among(model.asking)) {
                 asking = true;
                 const float mark = right - textWidth("Approval", font(12, true));
                 textRight(canvas, "Approval", right, y + 21.5f, font(12, true), colors().warning);
                 icon(canvas, kShield, mark - 19, y + 10, 14, colors().warning);
+            } else if (among(model.working)) {  // A reply from this app is streaming.
+                textRight(canvas, "Working", right, y + 21.5f, font(12, true), colors().accent);
+                canvas.drawCircle(right - textWidth("Working", font(12, true)) - 8, y + 17.5f, 3,
+                                  fill(colors().accent));
             } else if (const Live* session = liveOf(model, thread)) {  // Running right now.
                 asking = session->status == "waiting";
                 const bool busy = session->status == "busy";
@@ -436,7 +444,7 @@ float queuedMessages(View& view, float x, float composerTop, float width) {
             if (hot) round(canvas, at, 7, view.hover(colors().raisedHover));
             icon(canvas, which, left + 6, y + 9, 16, hot ? colors().text : colors().muted);
         };
-        if (!queued.sending && ((session && session->canType) || (queued.paused && !model.running)))
+        if (!queued.sending && ((session && session->canType) || (queued.paused && !model.runningHere)))
             button(r.right() - 64, kArrowUp, Action::QueueNow);
         if (!queued.sending) button(r.right() - 34, kCross, Action::QueueRemove);
         y += 40;
@@ -507,7 +515,7 @@ void composer(View& view, float x, float top, float width) {
         interrupt || (model.runningHere && model.draft.empty() && model.attachments.empty());
     sendButton(view, r.right() - 25, middle, stopping,
                stopping || ((!model.draft.empty() || !model.attachments.empty()) &&
-                            (session || (!model.running && model.enabled[provider]))));
+                            (session || model.enabled[provider])));
 
     const SkRect mic = SkRect::MakeXYWH(r.right() - 79, middle - 14, 28, 28);
     const bool micHot = view.hit(mic, Action::Voice);
@@ -547,7 +555,7 @@ void composer(View& view, float x, float top, float width) {
                        : model.voice == Voice::Listening ? "Listening. Click the mic to stop"
                        : model.voice == Voice::Finishing ? "Transcribing\xE2\x80\xA6"
                        : !model.enabled[provider] ? "This provider is turned off in Settings"
-                       : model.running && !model.runningHere && !model.newThread ? "Queues behind the running reply"
+                       : model.runningHere && !model.draft.empty() ? "Queues behind this reply"
                        : !model.newThread && !continuable(model) ? "Starts a new thread"
                                                                  : nullptr;
     if (note && picker.left() - clip.right() > textWidth(note, font(12)) + 16)

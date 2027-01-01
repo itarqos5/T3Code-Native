@@ -78,9 +78,9 @@ int rank(const std::string& path, const std::string& typed) {
     return all.find(typed) != std::string::npos ? 2 : -1;
 }
 
-void answer(HWND window, const std::string& id, bool allow) {
+void answer(HWND window, const Run& run, const std::string& id, bool allow) {
     json::Value body = json::Value::object();
-    body.set("run", state.run.id).set("id", id).set("allow", allow);
+    body.set("run", run.id).set("id", id).set("allow", allow);
     fetch(window, Kind::Ignore, L"POST", L"/answer", json::dump(body));
 }
 
@@ -94,27 +94,21 @@ void closeSuggestions() {
 
 // ---- Approvals ----
 
-void onAsk(HWND window, const json::Value& event) {
+void onAsk(HWND window, Run& run, const json::Value& event) {
     const std::string& tool = event["tool"].str();
-    if (alwaysAllowed.contains(state.run.key + "\n" + tool))
-        return answer(window, event["id"].str(), true);
-    state.model.asks.push_back({event["id"].str(), tool, event["detail"].str()});
-    state.model.askingKey = state.run.key;
+    if (alwaysAllowed.contains(run.key + "\n" + tool))
+        return answer(window, run, event["id"].str(), true);
+    run.asks.push_back({event["id"].str(), tool, event["detail"].str()});
     if (GetForegroundWindow() != window && state.model.notify) {
         const bool plan = tool == "ExitPlanMode";
         notify::show(window, plan ? "Claude has a plan" : "Claude needs your approval",
                      plan ? "Start building it, or say what to change." : tool + ": " + event["detail"].str(),
-                     state.run.key);
+                     run.key);
     }
     if (GetForegroundWindow() != window && state.model.flash) {
         FLASHWINFO flash{sizeof(flash), window, FLASHW_TRAY | FLASHW_TIMERNOFG, 3, 0};
         FlashWindowEx(&flash);
     }
-}
-
-void clearAsks() {
-    state.model.asks.clear();
-    state.model.askingKey.clear();
 }
 
 // ---- Checkpoints ----
@@ -322,8 +316,11 @@ bool turnAction(HWND window, ui::Action action, int arg) {
         case ui::Action::Rewind: {
             const ui::Thread* thread = openedThread();
             if (!thread || !turn) break;
-            if (state.run.active) {
-                model.error = "Wait for the reply to finish first.";
+            // Rewinding puts the whole folder back, so nothing may be working in it.
+            if (std::any_of(state.runs.begin(), state.runs.end(), [&](const auto& run) {
+                    return run->project == thread->project;
+                })) {
+                model.error = "Wait for the replies in this project to finish first.";
                 break;
             }
             const long long at = model.turns[arg].at;
@@ -346,20 +343,21 @@ bool turnAction(HWND window, ui::Action action, int arg) {
         case ui::Action::AskAllow:
         case ui::Action::AskAlways:
         case ui::Action::AskDeny: {
-            if (model.asks.empty()) break;
-            const ui::Ask asked = model.asks.front();
-            model.asks.erase(model.asks.begin());
+            Run* run = shownRun();
+            if (!run || run->asks.empty()) break;
+            const ui::Ask asked = run->asks.front();
+            run->asks.erase(run->asks.begin());
             const bool allow = action != ui::Action::AskDeny;
-            answer(window, asked.id, allow);
+            answer(window, *run, asked.id, allow);
             if (allow && asked.tool == "ExitPlanMode") {
                 model.plan = false;
                 keepSettings();
             }
             if (action != ui::Action::AskAlways) break;
-            alwaysAllowed.insert(state.run.key + "\n" + asked.tool);
-            std::erase_if(model.asks, [&](const ui::Ask& other) {
+            alwaysAllowed.insert(run->key + "\n" + asked.tool);
+            std::erase_if(run->asks, [&](const ui::Ask& other) {
                 if (other.tool != asked.tool) return false;
-                answer(window, other.id, true);
+                answer(window, *run, other.id, true);
                 return true;
             });
             break;
@@ -370,12 +368,12 @@ bool turnAction(HWND window, ui::Action action, int arg) {
             keepSettings();
             break;
         case ui::Action::PlanKeep:
-            model.planReady.clear();
+            if (const ui::Thread* thread = openedThread()) model.planReady.erase(threadKey(*thread));
             editor::focus();
             break;
         case ui::Action::PlanBuild:
             model.plan = false;
-            model.planReady.clear();
+            if (const ui::Thread* thread = openedThread()) model.planReady.erase(threadKey(*thread));
             keepSettings();
             {  // Anything already typed goes along with it.
                 const std::string typed = editor::text();

@@ -40,9 +40,8 @@ struct Reply {
     std::string body;
 };
 
-// The reply being streamed. One at a time.
+// A reply being streamed. Each chat can have one, and they run side by side.
 struct Run {
-    bool active = false;
     bool breakNext = false;
     bool kept = false;  // Continues an existing thread, which keeps its id.
     bool stopped = false;
@@ -52,6 +51,9 @@ struct Run {
     int provider = 0;
     std::vector<ui::Message> conversation;
     std::vector<ui::Pending> pending;
+    std::vector<ui::Ask> asks;  // Tools it is waiting to be allowed.
+    std::string project;        // The folder it works in.
+    ui::Thread standIn;         // Its row in the list until the agent gives it a real id.
     ULONGLONG started = 0;
 };
 
@@ -79,7 +81,7 @@ struct State {
     bool keepPlace = false;  // Don't let the chat jump when it grows above the end.
     ui::Model model;
     ui::Frame frame;
-    Run run;
+    std::vector<std::unique_ptr<Run>> runs;
     Dictation dictation;
     bool onboarded = false;
     bool trayTold = false;  // It has been said once that closing leaves the app running.
@@ -91,6 +93,10 @@ struct State {
 };
 
 extern State state;
+
+// The reply streaming in this thread, or null.
+Run* runFor(const std::string& key);
+Run* shownRun();  // ... in the thread on screen.
 
 // main.cpp
 void redraw(HWND window);
@@ -163,8 +169,7 @@ void warmVoice();
 
 // turns_panel.cpp
 void reopenThread(HWND window);  // Reads the open conversation again.
-void onAsk(HWND window, const json::Value& event);
-void clearAsks();
+void onAsk(HWND window, Run& run, const json::Value& event);
 void fetchTurns(HWND window);
 void onTurns(const Reply& reply);
 void onTurnDiff(const Reply& reply);

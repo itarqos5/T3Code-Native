@@ -171,11 +171,14 @@ bool render(HWND window, HDC screen, bool printing) {
     win.moving = step();
 
     ui::Model& model = state.model;
-    model.runningHere = state.run.active && model.thread >= 0 &&
-                        model.threads[model.thread].source + model.threads[model.thread].id ==
-                            state.run.key;
-    model.running = state.run.active;
-    model.commands = model.runningHere ? state.run.pending : std::vector<ui::Pending>{};
+    const Run* here = shownRun();
+    model.runningHere = here != nullptr;
+    model.commands = here ? here->pending : std::vector<ui::Pending>{};
+    model.asks = here ? here->asks : std::vector<ui::Ask>{};
+    if (here) model.runSeconds = static_cast<int>((GetTickCount64() - here->started) / 1000);
+    model.working.clear();
+    model.asking.clear();
+    for (const auto& run : state.runs) (run->asks.empty() ? model.working : model.asking).push_back(run->key);
     // The message box only shows when the screen is at rest; until then its text is drawn.
     model.editorShown = !printing && model.screen == ui::Screen::Main && !model.pageShown() && !model.searching &&
                         model.link.requests.empty() &&

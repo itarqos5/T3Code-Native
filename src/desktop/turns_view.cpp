@@ -28,8 +28,8 @@ float planCard(View& view, float x, float composerTop, float width, const char* 
 float askCard(View& view, float x, float composerTop, float width) {
     SkCanvas& canvas = view.canvas;
     const Model& model = view.model;
-    if (!model.runningHere && model.thread >= 0 && !model.newThread && !model.planReady.empty() &&
-        model.planReady == model.threads[model.thread].source + model.threads[model.thread].id)
+    if (!model.runningHere && model.thread >= 0 && !model.newThread &&
+        model.planReady.contains(model.threads[model.thread].source + model.threads[model.thread].id))
         return planCard(view, x, composerTop, width,
                         model.threads[model.thread].source == "codex" ? "Codex" : "The agent",
                         Action::PlanBuild, Action::PlanKeep);

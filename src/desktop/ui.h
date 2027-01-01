@@ -1,5 +1,6 @@
 #pragma once
 
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -325,8 +326,8 @@ struct Model {
     std::vector<GitFile> turnFiles;
     bool turnLoading = false;
     std::vector<Ask> asks;
-    std::string askingKey;  // The thread whose reply is waiting.
-    std::string planReady;  // The thread with a plan to build, for agents that can't ask for a yes.
+    std::vector<std::string> working, asking;  // Threads with a reply here, and those waiting on you.
+    std::set<std::string> planReady;  // Threads with a plan to build, for agents that can't ask for a yes.
     std::vector<Suggestion> suggestions;
     int suggestion = 0;
     char suggesting = 0;  // '@', '$' or '/' while that menu is open.
@@ -403,7 +404,6 @@ struct Model {
     std::string draft;
     std::vector<std::string> attachments;  // Files to go with the draft.
     int draftLines = 1;
-    bool running = false;     // A reply is streaming.
     bool runningHere = false;  // ... in the thread on screen.
     Voice voice = Voice::Off;
     int runSeconds = 0;

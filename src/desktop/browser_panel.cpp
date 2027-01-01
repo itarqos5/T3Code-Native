@@ -104,7 +104,7 @@ void showBrowser(HWND, float scale, bool still) {
     const ui::Model& model = state.model;
     // Closing the pane ends the browser, and its memory with it.
     // An agent still working in it keeps it, out of sight.
-    const bool wanted = state.agentBrowsing && state.run.active;
+    const bool wanted = state.agentBrowsing && !state.runs.empty();
     if (model.pane != ui::Pane::Browser && model.pane != ui::Pane::Diff && !wanted) {
         if (web::isOpen()) {
             web::close();

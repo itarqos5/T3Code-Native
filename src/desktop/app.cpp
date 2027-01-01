@@ -548,8 +548,8 @@ void openThread(HWND window, int index) {
     updateBranch();
     if (index < 0) return;
     const ui::Thread& thread = model.threads[index];
-    if (state.run.active && state.run.key == keyOf(thread)) {  // Still streaming.
-        model.messages = state.run.conversation;
+    if (const Run* run = runFor(keyOf(thread))) {  // Still streaming.
+        model.messages = run->conversation;
         return;
     }
     if (standIn(thread)) return;
@@ -585,6 +585,11 @@ void setLibrary(HWND window, const json::Value& library) {
     addedThreads.clear();
     addedProjects.clear();
     mergeLive();
+    // A chat that has just started isn't in the list yet: keep its row.
+    for (const auto& run : state.runs)
+        if (run->key.find("new-") != std::string::npos)
+            model.threads.insert(model.threads.begin(), run->standIn);
+    model.thread = -1;
     for (size_t i = 0; i < model.threads.size(); ++i)
         if (keyOf(model.threads[i]) == open) model.thread = static_cast<int>(i);
     model.newThread = model.thread < 0;
@@ -594,9 +599,12 @@ void setLibrary(HWND window, const json::Value& library) {
 
 // ---- Sending ----
 
-bool viewingRun() {
-    const ui::Model& model = state.model;
-    return state.run.active && model.thread >= 0 && keyOf(model.threads[model.thread]) == state.run.key;
+bool viewing(const Run& run) { return shownRun() == &run; }
+
+Run* runWithId(const std::string& id) {
+    for (const auto& run : state.runs)
+        if (run->id == id) return run.get();
+    return nullptr;
 }
 
 // Adds one streamed event to a conversation.
@@ -626,14 +634,14 @@ void apply(std::vector<ui::Message>& list, const std::string& type, const std::s
     }
 }
 
-void addToRun(const std::string& type, const std::string& text) {
-    bool breakNext = state.run.breakNext;
-    if (viewingRun()) {
+void addToRun(Run& run, const std::string& type, const std::string& text) {
+    bool breakNext = run.breakNext;
+    if (viewing(run)) {
         bool copy = breakNext;
         apply(state.model.messages, type, text, copy);
     }
-    apply(state.run.conversation, type, text, breakNext);
-    state.run.breakNext = breakNext;
+    apply(run.conversation, type, text, breakNext);
+    run.breakNext = breakNext;
 }
 
 // A Windows notification, unless the window is what is being looked at.
@@ -662,29 +670,35 @@ std::string titleOf(const std::string& key) {
     return "T3 Code Native";
 }
 
-void finishRun(HWND window) {
-    if (!state.run.active) return;
-    state.run.active = false;
-    clearAsks();
+void finishRun(HWND window, Run& ending) {
+    std::unique_ptr<Run> held;  // Out of the list first, so the queue sees the chat as free.
+    for (auto it = state.runs.begin(); it != state.runs.end(); ++it) {
+        if (it->get() != &ending) continue;
+        held = std::move(*it);
+        state.runs.erase(it);
+        break;
+    }
+    if (!held) return;
+    Run& run = *held;
     // After a failure or a stop, what was waiting is left for the person to send.
-    const bool failed = state.run.stopped || (!state.run.conversation.empty() &&
-                                              state.run.conversation.back().role == ui::Role::Error);
+    const bool failed = run.stopped || (!run.conversation.empty() &&
+                                              run.conversation.back().role == ui::Role::Error);
     for (ui::Queued& item : state.model.queued) {
-        if (item.key != state.run.key) continue;
-        item.before = state.run.conversation;
+        if (item.key != run.key) continue;
+        item.before = run.conversation;
         item.paused |= failed;
     }
-    if (!state.run.stopped)
-        tell(window, (failed ? "Failed: " : "") + titleOf(state.run.key), summary(state.run.conversation),
-             state.run.key);
+    if (!run.stopped)
+        tell(window, (failed ? "Failed: " : "") + titleOf(run.key), summary(run.conversation),
+             run.key);
     // Claude asks for the yes during the reply; the others are asked for it afterwards.
-    if (state.run.plan && !failed && state.run.provider != ui::kClaude)
-        state.model.planReady = state.run.key;
-    state.run.conversation.clear();
+    if (run.plan && !failed && run.provider != ui::kClaude)
+        state.model.planReady.insert(run.key);
+    run.conversation.clear();
     changesFor.clear();  // The reply may have edited files.
     // Without a real thread there is nothing new to list, and listing would hide the error.
-    const bool created = state.run.key.find("new-") == std::string::npos;
-    KillTimer(window, kRunTimer);
+    const bool created = run.key.find("new-") == std::string::npos;
+    if (state.runs.empty()) KillTimer(window, kRunTimer);
     if (GetForegroundWindow() != window) {
         if (state.model.flash) {
             FLASHWINFO flash{sizeof(flash), window, FLASHW_TRAY | FLASHW_TIMERNOFG, 3, 0};
@@ -698,59 +712,61 @@ void finishRun(HWND window) {
 }
 
 void onEvent(HWND window, const Reply& reply) {
-    if (!state.run.active || reply.tag != state.run.id) return;
+    Run* found = runWithId(reply.tag);
+    if (!found) return;
+    Run& run = *found;
     const json::Value event = json::parse(reply.body);
     const std::string& type = event["type"].str();
     const std::string& text = event["text"].str();
     ui::Model& model = state.model;
 
     if (type == "session") {  // Now the thread has its real id.
-        const std::string source = kProviderIds[state.run.provider];
-        const bool viewing = viewingRun();
-        if (state.run.kept) {  // A reply stays in the thread it was written in.
+        const std::string source = kProviderIds[run.provider];
+        const bool shown = viewing(run);
+        if (run.kept) {  // A reply stays in the thread it was written in.
             bool own = false;  // Its own id resumes it; no need to note a separate session.
-            for (const char* id : kProviderIds) own |= state.run.key.starts_with(id);
+            for (const char* id : kProviderIds) own |= run.key.starts_with(id);
             if (!own)
-                resumable[state.run.key] = {state.run.provider, event["id"].str()};
+                resumable[run.key] = {run.provider, event["id"].str()};
             return;
         }
         for (ui::Thread& thread : model.threads) {
-            if (keyOf(thread) != state.run.key) continue;
+            if (keyOf(thread) != run.key) continue;
             thread.source = source;
             thread.id = event["id"].str();
             break;
         }
         for (ui::Queued& item : model.queued)
-            if (item.key == state.run.key) item.key = source + event["id"].str();
-        state.run.key = source + event["id"].str();
-        if (viewing) updateBranch();
+            if (item.key == run.key) item.key = source + event["id"].str();
+        run.key = source + event["id"].str();
+        if (shown) updateBranch();
     } else if (type == "done") {
-        finishRun(window);
+        finishRun(window, run);
     } else if (type == "ask") {
-        onAsk(window, event);
+        onAsk(window, run, event);
     } else if (type == "tool_done") {
-        std::erase_if(state.run.pending, [&](const ui::Pending& p) { return p.id == text; });
+        std::erase_if(run.pending, [&](const ui::Pending& p) { return p.id == text; });
     } else {
         if (type == "tool" && !event["id"].str().empty())
             {  // The command without the tool's name in front of it.
             const size_t gap = text.find("  ");
-            state.run.pending.push_back({gap == std::string::npos ? text : text.substr(gap + 2),
+            run.pending.push_back({gap == std::string::npos ? text : text.substr(gap + 2),
                                          nowMs(), false, event["id"].str()});
         }
         if (type == "error" && (text.find("sign in again") != std::string::npos ||
                                 text.find("revoked") != std::string::npos ||
                                 text.find("401") != std::string::npos)) {
-            state.expired[state.run.provider] = true;
-            model.accounts[state.run.provider] = {ui::Status::SignedOut, "Your sign-in expired"};
-            addToRun("error", text + "\nUse Settings, then Providers, then Sign in.");
+            state.expired[run.provider] = true;
+            model.accounts[run.provider] = {ui::Status::SignedOut, "Your sign-in expired"};
+            addToRun(run, "error", text + "\nUse Settings, then Providers, then Sign in.");
             return;
         }
         if (type == "tool" && event["agent"].truth()) {
             const size_t gap = text.find("  ");
-            addToRun("agent", event["id"].str() + "\n" + (gap == std::string::npos ? "Subagent" : text.substr(gap + 2)));
+            addToRun(run, "agent", event["id"].str() + "\n" + (gap == std::string::npos ? "Subagent" : text.substr(gap + 2)));
             return;
         }
-        addToRun(type, text);
+        addToRun(run, type, text);
     }
 }
 
@@ -1314,10 +1330,10 @@ void act(HWND window, Action action, int arg) {
             }
             break;
         case Action::Stop:
-            if (state.run.active) {
-                state.run.stopped = true;
+            if (Run* run = shownRun()) {
+                run->stopped = true;
                 json::Value body = json::Value::object();
-                body.set("run", state.run.id);
+                body.set("run", run->id);
                 post(L"/stop", json::dump(body));
             }
             break;
@@ -1392,6 +1408,18 @@ void act(HWND window, Action action, int arg) {
 }
 
 }  // namespace
+
+Run* runFor(const std::string& key) {
+    for (const auto& run : state.runs)
+        if (run->key == key) return run.get();
+    return nullptr;
+}
+
+Run* shownRun() {
+    const ui::Model& model = state.model;
+    if (model.thread < 0 || model.newThread) return nullptr;
+    return runFor(keyOf(model.threads[model.thread]));
+}
 
 void loadSettings() {
     std::ifstream file(dataFolder() / "settings.json", std::ios::binary);
@@ -1470,12 +1498,14 @@ bool deliver(HWND window, int index, const std::string& prompt,
     else if (viewing && ui::shownProject(model) >= 0) project = model.projects[ui::shownProject(model)].path;
     if (project.empty() || !model.enabled[provider] || (!viewing && !resume)) return false;
 
-    Run& run = state.run;
-    run = {};
-    run.active = true;
+    if (index >= 0 && runFor(keyOf(model.threads[index]))) return false;  // One reply a chat.
+
+    auto made = std::make_unique<Run>();
+    Run& run = *made;
     run.provider = provider;
+    run.project = project;
     run.plan = model.plan;
-    model.planReady.clear();
+    if (index >= 0) model.planReady.erase(keyOf(model.threads[index]));
     run.started = GetTickCount64();
     run.id = std::to_string(GetCurrentProcessId()) + "-" + std::to_string(run.started);
 
@@ -1502,6 +1532,7 @@ bool deliver(HWND window, int index, const std::string& prompt,
         model.newThread = false;
         model.messages.clear();
         model.sidebarScroll = 0;
+        run.standIn = model.threads[index];
     }
     run.key = keyOf(model.threads[index]);
     run.conversation = viewing ? model.messages : before;
@@ -1514,6 +1545,7 @@ bool deliver(HWND window, int index, const std::string& prompt,
     }
     SetTimer(window, kRunTimer, 500, nullptr);
 
+    state.runs.push_back(std::move(made));
     listen(window, L"/send", json::dump(body), run.id, Kind::Event, Kind::Ended);
     return true;
 }
@@ -1538,7 +1570,7 @@ void flushQueue(HWND window) {
             state.typedAt[live->id] = GetTickCount64();
             item.sending = true;
             typeToSession(window, live->id, item.text, "q:" + std::to_string(item.number));
-        } else if (!live && !state.run.active) {
+        } else if (!live && !runFor(item.key)) {
             const ui::Queued taken = item;
             model.queued.erase(model.queued.begin() + i);
             if (!deliver(window, index, taken.text, taken.files, taken.before)) {
@@ -1546,7 +1578,7 @@ void flushQueue(HWND window) {
                 model.queued[i].paused = true;
                 continue;
             }
-            break;
+            --i;  // Others may be free to go too.
         }
     }
 }
@@ -1568,12 +1600,8 @@ void sendMessage(HWND window) {
     const int open = !model.newThread ? model.thread : -1;
     const ui::Live* live = ui::liveShown(model);
 
-    // While the agent is busy the message waits its turn.
-    if (live ? live->status != "idle" : state.run.active) {
-        if (open < 0) {
-            model.error = "Another reply is still running.";
-            return;
-        }
+    // While the agent in this chat is busy the message waits its turn.
+    if (live ? live->status != "idle" : open >= 0 && runFor(keyOf(model.threads[open]))) {
         static int numbers = 0;
         model.queued.push_back({++numbers, keyOf(model.threads[open]), prompt, model.attachments,
                                 false, false, model.messages});
@@ -1607,8 +1635,8 @@ void checkForUpdate(HWND window) {
 void installUpdate(HWND window) {
     ui::Model& model = state.model;
     if (model.updating || model.updateVersion.empty()) return;
-    if (state.run.active) {
-        model.error = model.updateNote = "Wait for the reply to finish first.";
+    if (!state.runs.empty()) {
+        model.error = model.updateNote = "Wait for the replies to finish first.";
         return;
     }
     // A copy run from elsewhere can't be swapped by setup; its release page is the way.
@@ -1776,7 +1804,7 @@ void onReply(HWND window, const Reply& reply) {
             break;
         case Kind::Library:
             // Until a new thread has its real id, the list on screen holds its stand-in.
-            if (ok && !(state.run.active && state.run.key.find("new-") != std::string::npos)) {
+            if (ok) {
                 setLibrary(window, answer);
                 requestChanges(window);
             }
@@ -1802,7 +1830,7 @@ void onReply(HWND window, const Reply& reply) {
                 fetchMessages(window, model.threads[model.thread], Kind::Earlier);
             break;
         case Kind::Earlier: {  // The whole conversation, to put behind its end already shown.
-            if (!ok || viewingRun() || model.thread < 0 ||
+            if (!ok || shownRun() || model.thread < 0 ||
                 reply.tag != keyOf(model.threads[model.thread]))
                 break;
             const int shown = static_cast<int>(model.messages.size());
@@ -1931,9 +1959,9 @@ void onReply(HWND window, const Reply& reply) {
             onVoice(reply);
             break;
         case Kind::Ended:
-            if (state.run.active && reply.tag == state.run.id) {  // Closed without "done".
-                addToRun("error", "The reply was cut off.");
-                finishRun(window);
+            if (Run* run = runWithId(reply.tag)) {  // Closed without "done".
+                addToRun(*run, "error", "The reply was cut off.");
+                finishRun(window, *run);
             }
             break;
     }
@@ -1970,8 +1998,7 @@ void onConnectTimer(HWND window) {
 }
 
 void onRunTimer(HWND window) {
-    state.model.runSeconds = static_cast<int>((GetTickCount64() - state.run.started) / 1000);
-    if (viewingRun()) redraw(window);
+    if (shownRun()) redraw(window);
 }
 
 void onDraftChanged(HWND window) {
@@ -1987,7 +2014,7 @@ void onEscape(HWND window) {
     else if (state.model.menu != ui::Menu::None) run(window, Action::CloseMenu, 0);
     else if (state.model.screen == Screen::Settings) run(window, Action::CloseSettings, 0);
     else if (state.model.hub == ui::Hub::Usage) run(window, Action::UsageClose, 0);
-    else if (viewingRun() && !state.model.pageShown()) run(window, Action::Stop, 0);
+    else if (shownRun() && !state.model.pageShown()) run(window, Action::Stop, 0);
     else SetFocus(window);
 }
 
