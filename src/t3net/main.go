@@ -173,7 +173,7 @@ func run(ctx context.Context, server *tsnet.Server, token, target string, leave 
 	}
 
 	last := ""
-	tick := time.NewTicker(time.Second)
+	tick := time.NewTicker(200 * time.Millisecond) // Quick until it is up.
 	defer tick.Stop()
 	for {
 		if status, err := client.Status(ctx); err == nil {
@@ -181,6 +181,9 @@ func run(ctx context.Context, server *tsnet.Server, token, target string, leave 
 			if encoded, _ := json.Marshal(now); string(encoded) != last {
 				last = string(encoded)
 				report(now)
+			}
+			if now.State == "running" {
+				tick.Reset(time.Second)
 			}
 		}
 		select {
