@@ -4,6 +4,7 @@
 #include <cstring>
 #include <vector>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <set>
@@ -138,6 +139,64 @@ std::vector<std::string> attached(const Value& request) {
     return files;
 }
 
+// The app's pipe for its browser, or nothing. It goes on a command line, so it is checked.
+std::string browserPipe(const Value& request) {
+    const std::string& pipe = request["browser"].str();
+    const std::string prefix = "\\\\.\\pipe\\T3Native-browser-";
+    if (!pipe.starts_with(prefix) || !plain(pipe.substr(prefix.size()))) return {};
+    return pipe;
+}
+
+std::wstring thisProgram() {
+    wchar_t path[MAX_PATH];
+    const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    return length > 0 && length < MAX_PATH ? std::wstring(path, length) : std::wstring();
+}
+
+std::string utf8(const std::filesystem::path& path) {
+    const std::u8string text = path.u8string();
+    return std::string(text.begin(), text.end());
+}
+
+// The arguments that hand the agent the app's browser as an MCP server. Claude reads them from a
+// file, which is written to config and removed after the reply.
+std::wstring browserTools(int tool, const Value& request, std::filesystem::path& config) {
+    const std::string pipe = browserPipe(request);
+    const std::wstring program = thisProgram();
+    if (pipe.empty() || program.empty() || (tool != kClaude && tool != kCodex)) return {};
+    if (tool == kCodex) {
+        // TOML's literal strings, so that the backslashes of paths stay as they are.
+        if (program.find_first_of(L"'%\"") != std::wstring::npos) return {};
+        const std::wstring key = L" -c \"mcp_servers.t3_browser.";
+        std::wstring options = key + L"command='" + program + L"'\"" + key + L"args=['--browser-mcp','" +
+                               process::widen(pipe) + L"']\"";
+        // Codex can't stop to ask here, so restricted access leaves only what it allows by itself.
+        if (request["access"].integer() > 0) options += key + L"default_tools_approval_mode='approve'\"";
+        return options;
+    }
+    const std::filesystem::path folder = attachmentsFolder().parent_path();
+    const std::string& run = request["run"].str();
+    if (folder.empty() || run.empty() || !plain(run)) return {};
+    Value server = Value::object();
+    server.set("type", "stdio").set("command", utf8(std::filesystem::path(program)));
+    server.set("args", Value::array().add("--browser-mcp").add(pipe));
+    Value all = Value::object();
+    all.set("mcpServers", Value::object().set("t3_browser", std::move(server)));
+    std::error_code error;
+    std::filesystem::create_directories(folder, error);
+    config = folder / ("browser-mcp-" + run + ".json");
+    std::ofstream(config, std::ios::binary | std::ios::trunc) << json::dump(all);
+    // Looking at the page needs no approval; doing anything in it follows the access setting.
+    return L" --mcp-config \"" + config.wstring() +
+           L"\" --allowedTools mcp__t3_browser__read,mcp__t3_browser__screenshot";
+}
+
+// "mcp__t3_browser__click" reads as "Browser click".
+std::string friendly(const std::string& name) {
+    const std::string prefix = "mcp__t3_browser__";
+    return name.starts_with(prefix) ? "Browser " + name.substr(prefix.size()) : name;
+}
+
 std::wstring arguments(int tool, const Value& request, const std::string& prompt) {
     const std::string& session = request["session"].str();
     const std::string& model = request["model"].str();
@@ -213,7 +272,8 @@ struct Translator {
         std::string what;
         for (const char* key : {"file_path", "filePath", "description", "command", "pattern", "path", "url"})
             if (what.empty()) what = input[key].str();
-        Value value = event("tool", shorten(what.empty() ? name : name + "  " + what));
+        const std::string shown = friendly(name);
+        Value value = event("tool", shorten(what.empty() ? shown : shown + "  " + what));
         if (!id.empty() && (name == "Bash" || name == "PowerShell" || name == "Agent" || name == "Task"))
             value.set("id", id);
         if (name == "Agent" || name == "Task") value.set("agent", true);
@@ -266,6 +326,10 @@ struct Translator {
         } else if (type == "item.completed" && kind == "file_change") {
             for (const Value& change : item["changes"].items)
                 out(event("tool", shorten("Edit  " + change["path"].str())));
+        } else if (type == "item.started" && kind == "mcp_tool_call") {
+            const std::string& server = item["server"].str();
+            const std::string name = server == "t3_browser" ? "Browser " : server + " ";
+            out(event("tool", shorten(name + item["tool"].str())));
         } else if (type == "turn.failed") {
             error(line["error"]["message"].str());
         }
@@ -378,8 +442,13 @@ void send(const Value& request, const std::function<bool(const Value&)>& emit) {
 
     // What the folder holds now, to show what this reply changes and to go back to.
     const checkpoint::Turn turn = checkpoint::begin(project, kToolIds[tool], request["session"].str());
-    auto child =
-        process::start(program, arguments(tool, request, input), true, process::widen(project));
+    std::filesystem::path config;
+    std::wstring command = arguments(tool, request, input);
+    const std::wstring browser = browserTools(tool, request, config);
+    // Codex reads a trailing "-" as "the message is on stdin", so its options go before it.
+    if (tool == kCodex && command.ends_with(L" -")) command.insert(command.size() - 2, browser);
+    else command += browser;
+    auto child = process::start(program, command, true, process::widen(project));
     if (!child) return translator.error("Couldn't start the command line tool.");
     if (tool == kAntigravity) input.clear();
     const bool talks = tool == kClaude;  // Stays open for questions until the reply is done.
@@ -441,7 +510,7 @@ void send(const Value& request, const std::function<bool(const Value&)>& emit) {
                 if (detail.empty()) detail = json::dump(ask["input"]);
                 if (detail.size() > 4000) detail.resize(4000);
                 Value out = event("ask");
-                out.set("id", id).set("tool", name).set("detail", detail);
+                out.set("id", id).set("tool", friendly(name)).set("detail", detail);
                 out.set("about", ask["input"]["description"].str());
                 translator.out(out);
                 continue;
@@ -473,6 +542,8 @@ void send(const Value& request, const std::function<bool(const Value&)>& emit) {
     DWORD code = 1;
     GetExitCodeProcess(child->process, &code);
     child->close();  // Kills the whole process tree if it is still running.
+    std::error_code ignored;
+    if (!config.empty()) std::filesystem::remove(config, ignored);
     if (!cancelled && code != 0 && !translator.failed)
         translator.error(noise.empty() ? "The tool stopped with an error." : noise);
     if (announced) {
