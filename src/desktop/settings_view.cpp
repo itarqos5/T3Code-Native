@@ -115,7 +115,11 @@ struct Page {
 
 void general(Page& page) {
     page.heading("Notifications");
-    page.group(2);
+    page.group(4);
+    page.toggle("Windows notifications", "When a reply finishes or needs you while you're elsewhere.",
+                Setting::Notify);
+    page.toggle("Keep running in the tray", "Closing the window leaves replies running. Quit from the icon.",
+                Setting::Tray);
     page.toggle("Flash the taskbar", "When a reply finishes and the window is in the background.",
                 Setting::Flash);
     page.toggle("Play a sound", "When a reply finishes.", Setting::Sound);

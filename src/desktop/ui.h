@@ -231,10 +231,10 @@ enum class Screen { Accounts, Import, Main, Settings };
 enum class Theme { System, Dark, Light };
 
 enum class Setting {
-    AllProjects, Panel, WideChat, ConfirmRemove, Animations, Snow, AgentBrowser, ShowTools, Flash, Sound,
+    AllProjects, Panel, WideChat, ConfirmRemove, Animations, Snow, AgentBrowser, ShowTools, Flash, Sound, Notify, Tray,
     ClaudeEnabled, CodexEnabled, OpenCodeEnabled, AntigravityEnabled,
 };
-constexpr int kToggles = 14;
+constexpr int kToggles = 16;
 
 // Where things are on screen right now, on the way to where the model says they belong.
 // Progress values run from 0 to 1.
@@ -377,6 +377,8 @@ struct Model {
     bool showTools = true;
     bool flash = true;   // Flash the taskbar when a reply finishes elsewhere.
     bool sound = false;
+    bool notify = true;  // Windows notifications while the window is elsewhere.
+    bool tray = true;    // Closing the window leaves the app in the tray.
     bool enabled[kProviderCount] = {true, true, true, true};
     int uiScale = 1;     // Index into the interface sizes.
     int textSize = 1;    // Index into the chat text sizes.

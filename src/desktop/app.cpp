@@ -24,6 +24,7 @@
 #include "client.h"
 #include "draw.h"
 #include "editor.h"
+#include "notify.h"
 
 namespace app {
 
@@ -117,6 +118,7 @@ std::vector<Flag> flags() {
     return {{"sidebar", &m.sidebarOpen}, {"panel", &m.panelOpen}, {"confirmRemove", &m.confirmRemove},
             {"wideChat", &m.wideChat}, {"allProjects", &m.allProjects}, {"animations", &m.animations},
             {"snow", &m.snow}, {"plan", &m.plan}, {"agentBrowser", &m.agentBrowser}, {"showTools", &m.showTools}, {"flash", &m.flash}, {"sound", &m.sound},
+            {"notify", &m.notify}, {"tray", &m.tray}, {"trayTold", &state.trayTold},
             {"claudeEnabled", &m.enabled[0]}, {"codexEnabled", &m.enabled[1]},
             {"opencodeEnabled", &m.enabled[2]}, {"antigravityEnabled", &m.enabled[3]}};
 }
@@ -632,6 +634,32 @@ void addToRun(const std::string& type, const std::string& text) {
     state.run.breakNext = breakNext;
 }
 
+// A Windows notification, unless the window is what is being looked at.
+void tell(HWND window, const std::string& title, const std::string& body, const std::string& tag) {
+    if (state.model.notify && GetForegroundWindow() != window) notify::show(window, title, body, tag);
+}
+
+// The reply's last words, without Markdown's marks.
+std::string summary(const std::vector<ui::Message>& conversation) {
+    for (auto it = conversation.rbegin(); it != conversation.rend(); ++it) {
+        if (it->role == ui::Role::User) break;
+        if (it->role != ui::Role::Assistant && it->role != ui::Role::Error) continue;
+        std::string text = it->text.substr(0, 600);
+        while (!text.empty() && (static_cast<unsigned char>(text.back()) & 0xC0) == 0x80) text.pop_back();
+        if (!text.empty() && static_cast<unsigned char>(text.back()) >= 0xC0) text.pop_back();
+        std::erase_if(text, [](char c) { return c == '#' || c == '*' || c == '`'; });
+        text.erase(0, text.find_first_not_of(" \r\n"));
+        return text;
+    }
+    return {};
+}
+
+std::string titleOf(const std::string& key) {
+    for (const ui::Thread& thread : state.model.threads)
+        if (keyOf(thread) == key) return thread.title;
+    return "T3 Code Native";
+}
+
 void finishRun(HWND window) {
     if (!state.run.active) return;
     state.run.active = false;
@@ -644,6 +672,9 @@ void finishRun(HWND window) {
         item.before = state.run.conversation;
         item.paused |= failed;
     }
+    if (!state.run.stopped)
+        tell(window, (failed ? "Failed: " : "") + titleOf(state.run.key), summary(state.run.conversation),
+             state.run.key);
     // Claude asks for the yes during the reply; the others are asked for it afterwards.
     if (state.run.plan && !failed && state.run.provider != ui::kClaude)
         state.model.planReady = state.run.key;
@@ -1157,7 +1188,7 @@ void act(HWND window, Action action, int arg) {
             bool* values[ui::kToggles] = {
                 &model.allProjects, &model.panelOpen, &model.wideChat, &model.confirmRemove,
                 &model.animations,  &model.snow,      &model.agentBrowser, &model.showTools,
-                &model.flash,       &model.sound,       &model.enabled[0], &model.enabled[1], &model.enabled[2],
+                &model.flash,       &model.sound,       &model.notify,     &model.tray,     &model.enabled[0], &model.enabled[1], &model.enabled[2],
                 &model.enabled[3]};
             *values[arg] = !*values[arg];
             saveSettings();
@@ -1172,7 +1203,7 @@ void act(HWND window, Action action, int arg) {
             model.access = 1;
             editor::setSendWithControl(false);
             model.sidebarOpen = model.panelOpen = model.confirmRemove = model.animations = true;
-            model.showTools = model.flash = model.agentBrowser = true;
+            model.showTools = model.flash = model.agentBrowser = model.notify = model.tray = true;
             for (bool& enabled : model.enabled) enabled = true;
             model.wideChat = model.allProjects = model.snow = model.sound = false;
             saveSettings();
@@ -1562,6 +1593,18 @@ void reopenThread(HWND window) {
     requestChanges(window);
 }
 
+void openNotice(HWND window, const std::string& tag) {
+    notify::raise(window);
+    if (tag == "connect") return run(window, Action::OpenConnect, 0);
+    const int index = threadOf(tag);
+    if (index < 0) return;
+    ui::Model& model = state.model;
+    model.connect = false;
+    model.hub = ui::Hub::None;
+    model.screen = Screen::Main;
+    run(window, Action::SelectThread, index);
+}
+
 void run(HWND window, ui::Action action, int arg) {
     ui::Model& model = state.model;
     const Screen screenBefore = model.screen;
@@ -1629,6 +1672,7 @@ void onConnect(HWND window, const Reply& reply) {
         model.menu = ui::Menu::None;
         SetFocus(window);
         FlashWindow(window, TRUE);
+        tell(window, "T3 Connect", link.requests.front().computer + " wants to access this PC.", "connect");
     }
     state.hovered = state.focused = -1;
     redraw(window);

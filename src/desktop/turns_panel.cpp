@@ -7,6 +7,7 @@
 #include "app.h"
 #include "draw.h"
 #include "editor.h"
+#include "notify.h"
 
 namespace app {
 namespace {
@@ -99,6 +100,12 @@ void onAsk(HWND window, const json::Value& event) {
         return answer(window, event["id"].str(), true);
     state.model.asks.push_back({event["id"].str(), tool, event["detail"].str()});
     state.model.askingKey = state.run.key;
+    if (GetForegroundWindow() != window && state.model.notify) {
+        const bool plan = tool == "ExitPlanMode";
+        notify::show(window, plan ? "Claude has a plan" : "Claude needs your approval",
+                     plan ? "Start building it, or say what to change." : tool + ": " + event["detail"].str(),
+                     state.run.key);
+    }
     if (GetForegroundWindow() != window && state.model.flash) {
         FLASHWINFO flash{sizeof(flash), window, FLASHW_TRAY | FLASHW_TIMERNOFG, 3, 0};
         FlashWindowEx(&flash);

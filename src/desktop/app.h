@@ -81,6 +81,7 @@ struct State {
     Run run;
     Dictation dictation;
     bool onboarded = false;
+    bool trayTold = false;  // It has been said once that closing leaves the app running.
     bool fetching = false;
     bool expired[ui::kProviderCount] = {};  // A reply failed because the login no longer works.
     ULONGLONG loginDeadline[ui::kProviderCount] = {};
@@ -184,6 +185,7 @@ void flushQueue(HWND window);  // Sends waiting messages that can go now.
 void typeToSession(HWND window, const std::string& session, const std::string& prompt,
                    const std::string& tag);
 void onEscape(HWND window);
+void openNotice(HWND window, const std::string& tag);  // A notification was clicked.
 bool onShortcut(HWND window, WPARAM key);
 void onSearchKey(HWND window, wchar_t c);
 bool onPaletteKey(HWND window, WPARAM key);  // Arrows, Enter and Esc while it is open.

@@ -12,6 +12,7 @@
 #include "../backend/backend.h"
 #include "agent_browser.h"
 #include "app.h"
+#include "notify.h"
 #include "chat.h"
 #include "draw.h"
 #include "editor.h"
@@ -130,7 +131,7 @@ bool step() {
     moving |= glide(s.nav, static_cast<float>(m.settingsPage), dt, 22, 0.01f);
     const bool on[ui::kToggles] = {m.allProjects, m.panelOpen,  m.wideChat,   m.confirmRemove,
                                    m.animations,  m.snow,       m.agentBrowser, m.showTools,
-                                   m.flash,       m.sound,       m.enabled[0], m.enabled[1], m.enabled[2],
+                                   m.flash,       m.sound,       m.notify,     m.tray,     m.enabled[0], m.enabled[1], m.enabled[2],
                                    m.enabled[3]};
     for (int i = 0; i < ui::kToggles; ++i)
         moving |= glide(s.toggles[i], on[i] ? 1.0f : 0.0f, dt, 20, 0.01f);
@@ -823,11 +824,66 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
         case WM_MOVE:
             browserMoved();
             break;
+        case WM_CLOSE:
+            if (!state.model.tray || !notify::present()) break;
+            ShowWindow(window, SW_HIDE);
+            updateSnow(window);
+            if (!state.trayTold) {
+                state.trayTold = true;
+                keepSettings();
+                notify::show(window, "Still running in the tray",
+                             "Replies carry on. Right-click the icon to quit.");
+            }
+            return 0;
+        case notify::kMessage:
+            switch (notify::onMessage(window, wparam, lparam)) {
+                case notify::Asked::Open: notify::raise(window); break;
+                case notify::Asked::OpenNotice: openNotice(window, notify::clicked()); break;
+                case notify::Asked::Quit: DestroyWindow(window); break;
+                default: break;
+            }
+            return 0;
         case WM_DESTROY:
+            notify::remove(window);
             PostQuitMessage(0);
             return 0;
     }
-    return DefWindowProcW(window, message, wparam, lparam);
+    // Messages Windows numbers when the app starts.
+    static const UINT taskbar = RegisterWindowMessageW(L"TaskbarCreated");  // Explorer restarted.
+    if (message == notify::quitMessage()) DestroyWindow(window);
+    else if (message == notify::showMessage()) notify::raise(window);
+    else if (message == taskbar) notify::create(window);
+    else return DefWindowProcW(window, message, wparam, lparam);
+    return 0;
+}
+
+// Brings a copy of this program that already uses the same data to the front. One per tray.
+bool alreadyOpen(const wchar_t* className, HANDLE data) {
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    for (HWND other = nullptr; (other = FindWindowExW(nullptr, other, className, nullptr));) {
+        if (GetPropW(other, L"T3NativeData") != data) continue;
+        DWORD process = 0, length = MAX_PATH;
+        GetWindowThreadProcessId(other, &process);
+        const HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process);
+        if (!handle) continue;
+        wchar_t path[MAX_PATH];
+        const bool same = QueryFullProcessImageNameW(handle, 0, path, &length) && _wcsicmp(path, self) == 0;
+        CloseHandle(handle);
+        if (!same) continue;
+        AllowSetForegroundWindow(process);
+        PostMessageW(other, notify::showMessage(), 0, 0);
+        return true;
+    }
+    return false;
+}
+
+// Stands for the data folder, which tests move.
+HANDLE dataMark() {
+    wchar_t folder[MAX_PATH];
+    const DWORD length = GetEnvironmentVariableW(L"T3N_DATA_DIR", folder, MAX_PATH);
+    const std::wstring_view text(folder, length < MAX_PATH ? length : 0);
+    return reinterpret_cast<HANDLE>(std::hash<std::wstring_view>{}(text) | 1);
 }
 
 }  // namespace
@@ -870,7 +926,7 @@ void startTransition(ui::Screen before, bool darkBefore, SkColor accentBefore) {
 
 // Snow falls only while the window is in front, so it costs nothing in the background.
 void updateSnow(HWND window) {
-    const bool falling = state.model.snow && !IsIconic(window) && (win.bar.active || win.offScreen);
+    const bool falling = state.model.snow && IsWindowVisible(window) && !IsIconic(window) && (win.bar.active || win.offScreen);
     if (falling) SetTimer(window, kSnowTimer, 33, nullptr);
     else KillTimer(window, kSnowTimer);
 }
@@ -906,6 +962,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
                                                GetSystemMetrics(SM_CYSMICON), 0));
     wc.lpszClassName = L"T3Native";
     RegisterClassExW(&wc);
+    if (alreadyOpen(wc.lpszClassName, dataMark())) return 0;
 
     // Start large enough for the main screen, but never larger than the desktop.
     const float scale = GetDpiForSystem() / 96.0f;
@@ -921,6 +978,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
                                   win.offScreen ? 0 : CW_USEDEFAULT, width, height, nullptr,
                                   nullptr, instance, nullptr);
     if (!window) return 1;
+    SetPropW(window, L"T3NativeData", dataMark());
 
     // Apply the custom frame before the window is first shown.
     SetWindowPos(window, nullptr, 0, 0, 0, 0,
@@ -940,6 +998,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     state.model.motion.sidebar = state.model.sidebarOpen ? 1.0f : 0.0f;
     state.model.motion.panel = state.model.panelOpen ? 1.0f : 0.0f;
     state.model.motion.enter = 0;
+    notify::create(window);
     start(window);
     agent_browser::serve(window);
     DragAcceptFiles(window, TRUE);
