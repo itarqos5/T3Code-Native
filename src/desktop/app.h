@@ -63,6 +63,7 @@ struct Dictation {
 struct State {
     bool askingLive = false;
     bool askingAgents = false;
+    bool agentBrowsing = false;  // An agent has used the browser since it was opened.
     std::string rewinding;  // The message of the reply being taken back.
     bool agentsStale = false;  // Ask again now: the chat was just opened.
     bool askingConnect = false;
@@ -114,6 +115,8 @@ void openInBrowser(HWND window, const std::string& address);
 void browserAction(HWND window, ui::Action action);
 void focusAddress();                    // The address bar was clicked.
 void submitAddress(HWND window);        // ... or Enter pressed in it.
+// For an agent's tool call: opens the pane. Says why not, or nothing.
+std::string agentShowsBrowser(HWND window);
 void showBrowser(HWND window, float scale, bool still);  // After drawing: places the page.
 void browserMoved();
 

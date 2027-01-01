@@ -255,6 +255,10 @@ void chatPage(Page& page) {
     page.toggle("Wide conversation", "Use more of the window for messages.", Setting::WideChat);
     page.toggle("Show tool activity", "List the files and commands a reply uses.",
                 Setting::ShowTools);
+    page.heading("Agents");
+    page.group(1);
+    page.toggle("Agent browser access", "Claude Code and Codex may use the built-in browser.",
+                Setting::AgentBrowser);
 }
 
 void keybindings(Page& page) {

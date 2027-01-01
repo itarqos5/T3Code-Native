@@ -14,7 +14,7 @@ endif()
 configure_file(net.rc.in "${CMAKE_CURRENT_BINARY_DIR}/net.rc" @ONLY)
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/net.rc" PROPERTIES OBJECT_DEPENDS "${T3NET_EXE}")
 
-add_executable(desktop WIN32 "${CMAKE_CURRENT_BINARY_DIR}/net.rc" main.cpp app.cpp ui.cpp main_view.cpp chat.cpp settings_view.cpp draw.cpp title_bar.cpp client.cpp connect_view.cpp snow.cpp themes.cpp highlight.cpp scenery.cpp fields.cpp git_panel.cpp git_view.cpp turns_panel.cpp turns_view.cpp hub.cpp hub_view.cpp usage_panel.cpp usage_view.cpp term_screen.cpp term_view.cpp term_panel.cpp pty.cpp web.cpp browser_view.cpp browser_panel.cpp editor.cpp attach.cpp app.rc heap.manifest)
+add_executable(desktop WIN32 "${CMAKE_CURRENT_BINARY_DIR}/net.rc" main.cpp app.cpp ui.cpp main_view.cpp chat.cpp settings_view.cpp draw.cpp title_bar.cpp client.cpp connect_view.cpp snow.cpp themes.cpp highlight.cpp scenery.cpp fields.cpp git_panel.cpp git_view.cpp turns_panel.cpp turns_view.cpp hub.cpp hub_view.cpp usage_panel.cpp usage_view.cpp term_screen.cpp term_view.cpp term_panel.cpp pty.cpp web.cpp browser_view.cpp browser_panel.cpp agent_browser.cpp agent_mcp.cpp editor.cpp attach.cpp app.rc heap.manifest)
 add_dependencies(desktop t3net)
 t3n_version(desktop "T3 Code Native")
 set_target_properties(desktop PROPERTIES OUTPUT_NAME T3Native)

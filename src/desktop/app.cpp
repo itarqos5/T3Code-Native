@@ -1,5 +1,6 @@
 // What the app does: settings, talking to the backend, and every button.
 
+#include "agent_browser.h"
 #include "app.h"
 #include "attach.h"
 
@@ -115,7 +116,7 @@ std::vector<Flag> flags() {
     ui::Model& m = state.model;
     return {{"sidebar", &m.sidebarOpen}, {"panel", &m.panelOpen}, {"confirmRemove", &m.confirmRemove},
             {"wideChat", &m.wideChat}, {"allProjects", &m.allProjects}, {"animations", &m.animations},
-            {"snow", &m.snow}, {"showTools", &m.showTools}, {"flash", &m.flash}, {"sound", &m.sound},
+            {"snow", &m.snow}, {"agentBrowser", &m.agentBrowser}, {"showTools", &m.showTools}, {"flash", &m.flash}, {"sound", &m.sound},
             {"claudeEnabled", &m.enabled[0]}, {"codexEnabled", &m.enabled[1]},
             {"opencodeEnabled", &m.enabled[2]}, {"antigravityEnabled", &m.enabled[3]}};
 }
@@ -1152,8 +1153,8 @@ void act(HWND window, Action action, int arg) {
         case Action::ToggleSetting: {
             bool* values[ui::kToggles] = {
                 &model.allProjects, &model.panelOpen, &model.wideChat, &model.confirmRemove,
-                &model.animations,  &model.snow,      &model.showTools, &model.flash,
-                &model.sound,       &model.enabled[0], &model.enabled[1], &model.enabled[2],
+                &model.animations,  &model.snow,      &model.agentBrowser, &model.showTools,
+                &model.flash,       &model.sound,       &model.enabled[0], &model.enabled[1], &model.enabled[2],
                 &model.enabled[3]};
             *values[arg] = !*values[arg];
             saveSettings();
@@ -1168,7 +1169,7 @@ void act(HWND window, Action action, int arg) {
             model.access = 1;
             editor::setSendWithControl(false);
             model.sidebarOpen = model.panelOpen = model.confirmRemove = model.animations = true;
-            model.showTools = model.flash = true;
+            model.showTools = model.flash = model.agentBrowser = true;
             for (bool& enabled : model.enabled) enabled = true;
             model.wideChat = model.allProjects = model.snow = model.sound = false;
             saveSettings();
@@ -1443,6 +1444,7 @@ bool deliver(HWND window, int index, const std::string& prompt,
     body.set("project", project).set("prompt", prompt);
     body.set("model", model.chosenModel[provider]).set("effort", model.effort[provider]);
     body.set("access", model.access);
+    if (model.agentBrowser) body.set("browser", agent_browser::pipe());
     body.set("session", session);
     body.set("attachments", std::move(paths));
     if (resume) {

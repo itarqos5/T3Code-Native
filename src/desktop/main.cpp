@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "../backend/backend.h"
+#include "agent_browser.h"
 #include "app.h"
 #include "chat.h"
 #include "draw.h"
@@ -128,8 +129,8 @@ bool step() {
     moving |= glide(s.pageScroll, m.pageScroll, dt, 20, 0.5f);
     moving |= glide(s.nav, static_cast<float>(m.settingsPage), dt, 22, 0.01f);
     const bool on[ui::kToggles] = {m.allProjects, m.panelOpen,  m.wideChat,   m.confirmRemove,
-                                   m.animations,  m.snow,       m.showTools,  m.flash,
-                                   m.sound,       m.enabled[0], m.enabled[1], m.enabled[2],
+                                   m.animations,  m.snow,       m.agentBrowser, m.showTools,
+                                   m.flash,       m.sound,       m.enabled[0], m.enabled[1], m.enabled[2],
                                    m.enabled[3]};
     for (int i = 0; i < ui::kToggles; ++i)
         moving |= glide(s.toggles[i], on[i] ? 1.0f : 0.0f, dt, 20, 0.01f);
@@ -800,6 +801,9 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
         case kTerminalMessage:  // Gathered for a moment, so floods don't redraw for every piece.
             SetTimer(window, kTerminalTimer, 15, nullptr);
             return 0;
+        case agent_browser::kMessage:
+            agent_browser::onMessage(lparam);
+            return 0;
         case kReplyMessage: {
             const std::unique_ptr<Reply> reply(reinterpret_cast<Reply*>(lparam));
             onReply(window, *reply);
@@ -884,6 +888,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         for (std::string& word : words) argv.push_back(word.data());
         return backend::run(static_cast<int>(argv.size()), argv.data());
     }
+    if (__argc > 2 && std::wstring_view(__wargv[1]) == L"--browser-mcp")
+        return agent_browser::mcp(__wargv[2]);
     using namespace app;
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // For the folder picker.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -935,6 +941,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     state.model.motion.panel = state.model.panelOpen ? 1.0f : 0.0f;
     state.model.motion.enter = 0;
     start(window);
+    agent_browser::serve(window);
     DragAcceptFiles(window, TRUE);
     SetTimer(window, kLiveTimer, 1000, nullptr);
     SetTimer(window, kScreenTimer, 350, nullptr);

@@ -47,6 +47,21 @@ void openInBrowser(HWND window, const std::string& address) {
     web::go(address);
 }
 
+std::string agentShowsBrowser(HWND window) {
+    ui::Model& model = state.model;
+    if (!model.agentBrowser) return "The user has turned agent browser access off in Settings.";
+    if (!web::page().error.empty()) return web::page().error;
+    state.agentBrowsing = true;
+    if (model.pane != ui::Pane::Browser || model.connect || model.hub != ui::Hub::None) {
+        model.connect = false;
+        model.hub = ui::Hub::None;
+        model.pane = ui::Pane::Browser;
+        redraw(window);
+    }
+    ensure(window);
+    return {};
+}
+
 void focusAddress() {
     ui::TextBox& box = state.model.boxes[static_cast<int>(ui::Field::Address)];
     box.text = state.model.browser.address;
@@ -88,10 +103,13 @@ void browserAction(HWND window, ui::Action action) {
 void showBrowser(HWND, float scale, bool still) {
     const ui::Model& model = state.model;
     // Closing the pane ends the browser, and its memory with it.
-    if (model.pane != ui::Pane::Browser && model.pane != ui::Pane::Diff) {
+    // An agent still working in it keeps it, out of sight.
+    const bool wanted = state.agentBrowsing && state.run.active;
+    if (model.pane != ui::Pane::Browser && model.pane != ui::Pane::Diff && !wanted) {
         if (web::isOpen()) {
             web::close();
             state.model.browser = {};
+            state.agentBrowsing = false;
         }
         return;
     }

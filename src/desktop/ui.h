@@ -231,10 +231,10 @@ enum class Screen { Accounts, Import, Main, Settings };
 enum class Theme { System, Dark, Light };
 
 enum class Setting {
-    AllProjects, Panel, WideChat, ConfirmRemove, Animations, Snow, ShowTools, Flash, Sound,
+    AllProjects, Panel, WideChat, ConfirmRemove, Animations, Snow, AgentBrowser, ShowTools, Flash, Sound,
     ClaudeEnabled, CodexEnabled, OpenCodeEnabled, AntigravityEnabled,
 };
-constexpr int kToggles = 13;
+constexpr int kToggles = 14;
 
 // Where things are on screen right now, on the way to where the model says they belong.
 // Progress values run from 0 to 1.
@@ -371,6 +371,7 @@ struct Model {
 
     // Preferences
     bool snow = false;
+    bool agentBrowser = true;  // Agents may use the built-in browser.
     bool showTools = true;
     bool flash = true;   // Flash the taskbar when a reply finishes elsewhere.
     bool sound = false;
