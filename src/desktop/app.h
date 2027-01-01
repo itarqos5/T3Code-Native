@@ -28,10 +28,11 @@ constexpr UINT_PTR kScreenTimer = 6;  // Mirrors the viewed session's terminal.
 constexpr UINT_PTR kTerminalTimer = 8;
 constexpr UINT_PTR kUpdateTimer = 9;
 constexpr UINT_PTR kConnectTimer = 7;  // Watches T3 Connect while it is on.
+constexpr UINT_PTR kNoticeTimer = 10;  // Looks for what finished outside this window.
 
 enum class Kind { Accounts, Sources, Library, Imported, Messages, Models, Diagnostics, Event, Ended,
                   Heard, Silent, Changes, Git, GitDone, Hub, HubDone, Usage, UsageLimits, Live, LiveMessages, Typed, Terminal, Earlier, Connect, Asked, Subagents,
-                  Turns, TurnDiff, Rewound, Complete, Update, Ignore };
+                  Turns, TurnDiff, Rewound, Complete, Update, Notices, Ignore };
 
 struct Reply {
     Kind kind;
@@ -183,6 +184,7 @@ bool turnAction(HWND window, ui::Action action, int arg);  // Gets dictation rea
 void onLiveTimer(HWND window);
 void onScreenTimer(HWND window);
 void onConnectTimer(HWND window);
+void onNoticeTimer(HWND window);
 void selectAllChat(HWND window);
 bool copySelection(HWND window);  // False when nothing is selected in the chat.
 bool pasteFiles(HWND window);     // False when the clipboard holds no files or picture.

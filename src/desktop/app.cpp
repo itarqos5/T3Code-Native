@@ -1778,10 +1778,34 @@ void onAsked(HWND window, const Reply& reply) {
     redraw(window);
 }
 
+// Replies started here tell of themselves; this is for phones and terminals.
+long long noticeAt = -1;
+bool askingNotices = false;
+
+void onNotices(HWND window, const Reply& reply) {
+    askingNotices = false;
+    if (reply.status != 200) return;
+    const json::Value answer = json::parse(reply.body);
+    noticeAt = answer["last"].integer();
+    for (const json::Value& notice : answer["notices"].items) {
+        if (notice["from"].str() == "app" || !state.model.notify ||
+            GetForegroundWindow() == window)
+            continue;
+        tell(window, notice["title"].str(), notice["text"].str(),
+             notice["source"].str() + notice["id"].str());
+        if (state.model.flash) {
+            FLASHWINFO flash{sizeof(flash), window, FLASHW_TRAY | FLASHW_TIMERNOFG, 3, 0};
+            FlashWindowEx(&flash);
+        }
+        if (state.model.sound) MessageBeep(MB_OK);
+    }
+}
+
 void onReply(HWND window, const Reply& reply) {
     // T3 Connect's polling runs quietly beside everything else.
     if (reply.kind == Kind::Connect) return onConnect(window, reply);
     if (reply.kind == Kind::Asked) return onAsked(window, reply);
+    if (reply.kind == Kind::Notices) return onNotices(window, reply);
     if (reply.kind == Kind::Update) return onUpdate(window, reply);
     ui::Model& model = state.model;
     const bool ok = reply.status == 200;
@@ -1997,6 +2021,14 @@ void onConnectTimer(HWND window) {
     if (state.askingConnect) return;
     state.askingConnect = state.sawConnect = true;
     fetch(window, Kind::Connect, L"GET", L"/connect");
+}
+
+void onNoticeTimer(HWND window) {
+    if (askingNotices) return;
+    askingNotices = true;
+    json::Value body = json::Value::object();
+    body.set("after", noticeAt);
+    fetch(window, Kind::Notices, L"POST", L"/watch", json::dump(body));
 }
 
 void onRunTimer(HWND window) {

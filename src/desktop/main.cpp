@@ -825,6 +825,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             if (wparam == kLiveTimer) onLiveTimer(window);
             if (wparam == kScreenTimer) onScreenTimer(window);
             if (wparam == kConnectTimer) onConnectTimer(window);
+            if (wparam == kNoticeTimer) onNoticeTimer(window);
             if (wparam == kTerminalTimer) onTerminalTimer(window);
             if (wparam == kSnowTimer && win.memory)
                 snow::step(window, static_cast<uint32_t*>(win.pixels), win.memory, scaleOf(window));
@@ -1014,6 +1015,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     SetTimer(window, kLiveTimer, 1000, nullptr);
     SetTimer(window, kScreenTimer, 350, nullptr);
     SetTimer(window, kConnectTimer, 2000, nullptr);
+    SetTimer(window, kNoticeTimer, 2000, nullptr);
     // A first look for a new version once the app has settled. Tests stay off the network.
     if (!win.offScreen || GetEnvironmentVariableW(L"T3N_UPDATE_AS", nullptr, 0))
         SetTimer(window, kUpdateTimer, 5000, nullptr);
