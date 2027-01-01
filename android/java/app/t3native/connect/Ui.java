@@ -1,15 +1,25 @@
 package app.t3native.connect;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
-import android.text.style.BackgroundColorSpan;
+import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.LeadingMarginSpan;
+import android.text.style.RelativeSizeSpan;
 import android.text.style.StyleSpan;
 import android.text.style.TypefaceSpan;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -23,27 +33,39 @@ final class Ui {
             ACCENT = 0xFF346BF1, SUCCESS = 0xFF34D399, WARNING = 0xFFF59E0B, ERROR = 0xFFF87171;
 
     private final Context context;
-    final Typeface regular, bold;
+    final Typeface regular, medium, bold;
 
     Ui(Context context) {
         this.context = context;
-        Typeface inter = Typeface.createFromAsset(context.getAssets(), "Inter.ttf");
-        regular = inter;
-        bold = new Typeface.Builder(context.getAssets(), "Inter.ttf")
-                .setFontVariationSettings("'wght' 600").build();
+        regular = Typeface.createFromAsset(context.getAssets(), "Inter.ttf");
+        medium = weight(500);
+        bold = weight(600);
+    }
+
+    private Typeface weight(int weight) {
+        return new Typeface.Builder(context.getAssets(), "Inter.ttf")
+                .setFontVariationSettings("'wght' " + weight).build();
     }
 
     int dp(float value) {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
     }
 
-    TextView text(CharSequence words, float size, int color, boolean strong) {
+    TextView text(CharSequence words, float size, int color, Typeface face) {
         TextView view = new TextView(context);
         view.setText(words);
         view.setTextSize(size);
         view.setTextColor(color);
-        view.setTypeface(strong ? bold : regular);
-        view.setLineSpacing(0, 1.15f);
+        view.setTypeface(face);
+        view.setIncludeFontPadding(false);
+        view.setLineSpacing(dp(3), 1f);
+        return view;
+    }
+
+    TextView line(CharSequence words, float size, int color, Typeface face) {
+        TextView view = text(words, size, color, face);
+        view.setSingleLine();
+        view.setEllipsize(TextUtils.TruncateAt.END);
         return view;
     }
 
@@ -53,6 +75,12 @@ final class Ui {
         shape.setCornerRadius(dp(radius));
         if (border != 0) shape.setStroke(Math.max(1, dp(1)), border);
         return shape;
+    }
+
+    /** A box that ripples where it is touched. */
+    Drawable press(int fill, int border, float radius) {
+        return new RippleDrawable(ColorStateList.valueOf(0x28FFFFFF), box(fill, border, radius),
+                box(0xFFFFFFFF, 0, radius));
     }
 
     LinearLayout column() {
@@ -68,13 +96,25 @@ final class Ui {
         return layout;
     }
 
-    /** A tappable button; the filled one is the main action. */
     TextView button(String label, boolean filled, View.OnClickListener action) {
-        TextView view = text(label, 15, TEXT, true);
+        TextView view = text(label, 15, TEXT, bold);
         view.setGravity(Gravity.CENTER);
-        view.setBackground(box(filled ? ACCENT : RAISED, 0, 10));
-        view.setPadding(dp(16), dp(11), dp(16), dp(11));
+        view.setBackground(press(filled ? ACCENT : RAISED, 0, 12));
+        view.setPadding(dp(18), dp(13), dp(18), dp(13));
         view.setOnClickListener(action);
+        return view;
+    }
+
+    /** A square or round button holding one icon. */
+    ImageView iconButton(Icon.Kind kind, int color, int fill, float size, String says,
+                         View.OnClickListener action) {
+        ImageView view = new ImageView(context);
+        view.setImageDrawable(new Icon(kind, color, dp(22)));
+        view.setScaleType(ImageView.ScaleType.CENTER);
+        view.setBackground(press(fill, 0, size / 2));
+        view.setContentDescription(says);
+        view.setOnClickListener(action);
+        view.setLayoutParams(new LinearLayout.LayoutParams(dp(size), dp(size)));
         return view;
     }
 
@@ -90,7 +130,7 @@ final class Ui {
 
     private static final Pattern MARKS = Pattern.compile("\\*\\*([^*\\n]+)\\*\\*|`([^`\\n]+)`");
 
-    /** The Markdown that reads badly if left as it is: bold, inline code and headings. */
+    /** The Markdown that reads badly if left as it is: bold, inline code, headings and lists. */
     CharSequence inline(String source) {
         SpannableStringBuilder out = new SpannableStringBuilder();
         String[] lines = source.split("\n", -1);
@@ -98,58 +138,93 @@ final class Ui {
             String line = lines[i];
             boolean heading = line.matches("#{1,6} .*");
             if (heading) line = line.substring(line.indexOf(' ') + 1);
-            if (line.matches("\\s*[-*] .*")) line = line.replaceFirst("[-*] ", "\u2022 ");
+            boolean listed = line.matches("\\s*([-*]|\\d+\\.) .*");
+            if (line.matches("\\s*[-*] .*")) line = line.replaceFirst("[-*] ", "\u2022  ");
             int from = out.length();
-            Matcher marks = MARKS.matcher(line);
-            int at = 0;
-            while (marks.find()) {
-                out.append(line, at, marks.start());
-                int start = out.length();
-                boolean code = marks.group(2) != null;
-                out.append(code ? marks.group(2) : inline(marks.group(1)));  // Code can sit in bold.
-                if (code) {
-                    out.setSpan(new TypefaceSpan("monospace"), start, out.length(),
-                            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    out.setSpan(new BackgroundColorSpan(RAISED), start, out.length(),
-                            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-                } else {
-                    out.setSpan(new StyleSpan(Typeface.BOLD), start, out.length(),
-                            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-                }
-                at = marks.end();
+            append(out, line);
+            if (heading) {
+                span(out, new StyleSpan(Typeface.BOLD), from);
+                span(out, new RelativeSizeSpan(1.12f), from);
             }
-            out.append(line.substring(at));
-            if (heading)
-                out.setSpan(new StyleSpan(Typeface.BOLD), from, out.length(),
-                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (listed) span(out, new LeadingMarginSpan.Standard(0, dp(16)), from);
             if (i + 1 < lines.length) out.append('\n');
         }
         return out;
     }
 
-    /** An assistant's reply: prose as text, fenced code in its own box that scrolls sideways. */
+    private void append(SpannableStringBuilder out, String line) {
+        Matcher marks = MARKS.matcher(line);
+        int at = 0;
+        while (marks.find()) {
+            out.append(line, at, marks.start());
+            int start = out.length();
+            if (marks.group(2) != null) {
+                out.append(marks.group(2));
+                span(out, new TypefaceSpan("monospace"), start);
+                span(out, new ForegroundColorSpan(0xFFA9C1FF), start);
+                span(out, new RelativeSizeSpan(0.92f), start);
+            } else {
+                append(out, marks.group(1));  // Code can sit in bold.
+                span(out, new StyleSpan(Typeface.BOLD), start);
+            }
+            at = marks.end();
+        }
+        out.append(line.substring(at));
+    }
+
+    private static void span(SpannableStringBuilder out, Object what, int from) {
+        out.setSpan(what, from, out.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
+    /** An assistant's reply: prose as text, fenced code in its own box with a Copy button. */
     View reply(String source) {
         LinearLayout all = column();
-        String[] parts = source.split("(?m)^\\s*```[^\\n]*\\n?", -1);
+        String[] parts = source.split("(?m)^[ \\t]*```", -1);
         for (int i = 0; i < parts.length; i++) {
-            String part = parts[i].replaceAll("^\\n+|\\n+$", "");
+            String part = parts[i], language = "";
+            if (i % 2 == 1) {
+                int end = part.indexOf('\n');
+                if (end >= 0) {
+                    language = part.substring(0, end).trim();
+                    part = part.substring(end + 1);
+                }
+            }
+            part = part.replaceAll("^\\n+|\\s+$", "");
             if (part.isEmpty()) continue;
             if (i % 2 == 0) {
-                TextView prose = text(inline(part), 15.5f, TEXT, false);
+                TextView prose = text(inline(part), 15.5f, TEXT, regular);
+                prose.setLineSpacing(dp(5), 1f);
                 prose.setTextIsSelectable(true);
-                all.addView(prose, wide(dp(4)));
+                all.addView(prose, wide(all.getChildCount() == 0 ? 0 : dp(10)));
             } else {
-                TextView code = text(part, 12.5f, TEXT, false);
-                code.setTypeface(Typeface.MONOSPACE);
-                code.setTextIsSelectable(true);
-                code.setPadding(dp(12), dp(10), dp(12), dp(10));
-                code.setHorizontallyScrolling(true);
-                android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(context);
-                scroll.addView(code);
-                scroll.setBackground(box(CARD, BORDER, 10));
-                all.addView(scroll, wide(dp(6)));
+                all.addView(code(language, part), wide(all.getChildCount() == 0 ? 0 : dp(10)));
             }
         }
         return all;
+    }
+
+    private View code(String language, String source) {
+        LinearLayout box = column();
+        box.setBackground(box(CARD, BORDER, 12));
+        LinearLayout top = row();
+        top.setPadding(dp(12), 0, dp(4), 0);
+        top.addView(line(language.isEmpty() ? "code" : language, 11.5f, DIM, medium), fill());
+        TextView copy = text("Copy", 12, MUTED, medium);
+        copy.setPadding(dp(10), dp(9), dp(8), dp(9));
+        copy.setOnClickListener(v -> {
+            context.getSystemService(ClipboardManager.class)
+                    .setPrimaryClip(ClipData.newPlainText("code", source));
+            copy.setText("Copied");
+        });
+        top.addView(copy);
+        box.addView(top);
+        TextView code = text(source, 12.5f, TEXT, Typeface.MONOSPACE);
+        code.setTextIsSelectable(true);
+        code.setPadding(dp(12), 0, dp(12), dp(12));
+        code.setHorizontallyScrolling(true);
+        HorizontalScrollView scroll = new HorizontalScrollView(context);
+        scroll.addView(code);
+        box.addView(scroll);
+        return box;
     }
 }

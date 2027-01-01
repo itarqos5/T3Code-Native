@@ -11,7 +11,10 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -19,6 +22,7 @@ import android.view.WindowInsets;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -30,6 +34,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -43,29 +48,39 @@ public class MainActivity extends Activity {
 
     private static final Object TICK = new Object();  // Marks the queued next round.
     private static final String[] ACCESS = {"Restricted", "Edit files", "Full access"};
+    private static final int PAGE = 40;  // Messages asked for at first.
 
     private Ui ui;
+    private Store store;
     private SharedPreferences saved;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final ExecutorService network = Executors.newFixedThreadPool(3);
+    private final ExecutorService network = Executors.newCachedThreadPool();
     private FrameLayout root;
     private Screen screen;
-    private int visit;        // Goes up with every screen, so late answers are dropped.
+    private int visit;          // Goes up with every screen, so late answers are dropped.
     private boolean visible;
+    private boolean asking;     // A regular question is on its way; don't pile up more.
     private String pc, pcName;  // The PC in use: its address and name.
     private String shown = "";  // What the screen was last built from, to redraw only on news.
     private JSONObject library = new JSONObject();
 
+    // The list of chats.
+    private LinearLayout list;
+    private TextView status;
+    private String search = "";
+
     // The open chat.
     private String source = "", chatId = "", title = "", project = "", have = "", run = "", prompt = "";
-    private boolean inTerminal, sending;
+    private boolean inTerminal, sending, more, loaded;
+    private int limit = PAGE;
     private JSONArray history = new JSONArray();
     private final List<JSONObject> events = new ArrayList<>();
     private final List<JSONObject> asks = new ArrayList<>();
+    private final java.util.Set<String> opened = new java.util.HashSet<>();  // Expanded step groups.
     private LinearLayout messages, below;
     private ScrollView scroll;
     private EditText input;
-    private TextView action;
+    private ImageView action;
     private String draft = "";
 
     // A new chat being written.
@@ -75,6 +90,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         ui = new Ui(this);
+        store = new Store(this);
         saved = getSharedPreferences("connect", MODE_PRIVATE);
         root = new FrameLayout(this);
         root.setBackgroundColor(Ui.BACKGROUND);
@@ -110,13 +126,13 @@ public class MainActivity extends Activity {
         super.onResume();
         visible = true;
         if (Peer.direct == null) Tailnet.start(this);
-        handler.removeCallbacksAndMessages(TICK);  // One round at a time.
-        tick(visit);
+        again(0);
     }
 
     @Override
     protected void onPause() {
         visible = false;
+        handler.removeCallbacksAndMessages(TICK);
         super.onPause();
     }
 
@@ -129,38 +145,39 @@ public class MainActivity extends Activity {
 
     // ---- Keeping up to date ----
 
-    /** Each screen asks again on its own rhythm while it is in front. */
+    /** Queues the next round, replacing any already queued. */
+    private void again(int after) {
+        handler.removeCallbacksAndMessages(TICK);
+        final int mine = visit;
+        handler.postDelayed(() -> tick(mine), TICK, after);
+    }
+
     private void tick(int mine) {
         if (!visible || mine != visit) return;
-        int wait = 1500;
+        if (screen == Screen.SIGN_IN || screen == Screen.PCS) {
+            showNetwork();
+            again(300);
+            return;
+        }
+        if (Peer.direct == null && Tailnet.state().optString("state").equals("needs-login")) {
+            show(Screen.SIGN_IN);
+            return;
+        }
+        if (asking) return;  // Its answer queues the next round.
         switch (screen) {
-            case SIGN_IN:
-            case PCS:
-                showNetwork();
-                wait = 1000;
-                break;
             case PAIRING:
                 pair();
-                wait = 2000;
                 break;
             case CHATS:
                 loadLibrary();
-                wait = 3000;
                 break;
             case CHAT:
-                if (!run.isEmpty()) {
-                    loadEvents();
-                    wait = 700;
-                } else {
-                    loadMessages();
-                    wait = 3000;
-                }
+                if (!run.isEmpty()) loadEvents();
+                else loadMessages();
                 break;
             default:
-                return;
+                break;
         }
-        final int after = wait;
-        handler.postDelayed(() -> tick(mine), TICK, after);
     }
 
     private interface Answer {
@@ -173,21 +190,51 @@ public class MainActivity extends Activity {
         final String to = pc;
         network.execute(() -> {
             JSONObject reply;
-            boolean ok = true;
+            boolean ok = true, forbidden = false;
             try {
                 reply = Peer.call(to, method, path, body);
                 if (reply.has("error") && !path.equals("/peer/library")) ok = false;
+            } catch (Peer.Forbidden e) {
+                ok = false;
+                forbidden = true;
+                reply = json("error", e.getMessage());
             } catch (Exception e) {
                 ok = false;
                 reply = json("error", e.getMessage());
             }
             final JSONObject result = reply;
-            final boolean good = ok;
+            final boolean good = ok, out = forbidden;
             handler.post(() -> {
+                if (out && to.equals(saved.getString("pc", null))) {
+                    // Removed on the PC: nothing of its chats stays here.
+                    saved.edit().remove("pc").remove("pcName").apply();
+                    store.clear();
+                    library = new JSONObject();
+                    toast(result.optString("error"));
+                    show(Screen.PCS);
+                    return;
+                }
                 if (mine != visit) return;
                 if (good) answer.got(result);
                 else if (failed != null) failed.got(result);
             });
+        });
+    }
+
+    /** A regular question: the next round is queued once it is answered, however it goes. */
+    private void poll(String method, String path, JSONObject body, int after, Answer answer,
+                      Answer failed) {
+        asking = true;
+        final long asked = SystemClock.elapsedRealtime();
+        ask(method, path, body, reply -> {
+            asking = false;
+            answer.got(reply);
+            // A held request has waited already, so the next can follow at once.
+            again((int) Math.max(30, after - (SystemClock.elapsedRealtime() - asked)));
+        }, reply -> {
+            asking = false;
+            if (failed != null) failed.got(reply);
+            again(1200);
         });
     }
 
@@ -211,8 +258,12 @@ public class MainActivity extends Activity {
         if (input != null) draft = input.getText().toString();
         screen = next;
         visit++;
+        asking = false;
         shown = "";
         input = null;
+        list = null;
+        messages = null;
+        status = null;
         hideKeyboard();
         root.removeAllViews();
         switch (next) {
@@ -222,9 +273,10 @@ public class MainActivity extends Activity {
                 break;
             case PAIRING:
                 message("Press Allow on " + pcName, "A card is waiting in T3 Code Native on that PC.");
+                waiting();
                 break;
             case CHATS:
-                message("Loading\u2026", "");
+                buildChats();
                 break;
             case CHAT:
                 buildChat();
@@ -233,30 +285,28 @@ public class MainActivity extends Activity {
                 buildNew();
                 break;
         }
-        tick(visit);
+        root.setAlpha(0.4f);
+        root.animate().alpha(1).setDuration(120);
+        again(0);
     }
 
     /** A screen's title bar, with a way back when there is one. */
     private LinearLayout header(String name, String under, boolean back) {
         LinearLayout bar = ui.row();
-        bar.setPadding(ui.dp(back ? 6 : 18), ui.dp(8), ui.dp(12), ui.dp(8));
+        bar.setPadding(ui.dp(back ? 6 : 20), ui.dp(10), ui.dp(12), ui.dp(10));
         if (back) {
-            TextView arrow = ui.text("\u2039", 30, Ui.MUTED, false);
-            arrow.setPadding(ui.dp(12), 0, ui.dp(16), ui.dp(4));
-            arrow.setOnClickListener(v -> onBackPressed());
+            ImageView arrow = ui.iconButton(Icon.Kind.BACK, Ui.TEXT, 0, 42, "Back", v -> onBackPressed());
             bar.addView(arrow);
         }
         LinearLayout words = ui.column();
-        TextView top = ui.text(name, 18, Ui.TEXT, true);
-        top.setSingleLine();
-        top.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        words.addView(top);
-        if (!under.isEmpty()) {
-            TextView small = ui.text(under, 12.5f, Ui.MUTED, false);
-            small.setSingleLine();
-            words.addView(small);
+        words.setPadding(ui.dp(back ? 6 : 0), 0, ui.dp(8), 0);
+        words.addView(ui.line(name, back ? 17 : 24, Ui.TEXT, ui.bold));
+        if (under != null) {
+            status = ui.line(under, 12.5f, Ui.MUTED, ui.regular);
+            words.addView(status, Ui.wide(ui.dp(4)));
         }
         bar.addView(words, Ui.fill());
+        bar.setMinimumHeight(ui.dp(64));
         return bar;
     }
 
@@ -266,50 +316,34 @@ public class MainActivity extends Activity {
         LinearLayout all = ui.column();
         all.addView(bar);
         ScrollView view = new ScrollView(this);
-        LinearLayout list = ui.column();
-        list.setPadding(ui.dp(14), 0, ui.dp(14), ui.dp(20));
-        view.addView(list);
+        LinearLayout inside = ui.column();
+        inside.setPadding(ui.dp(14), 0, ui.dp(14), ui.dp(96));
+        view.addView(inside);
         all.addView(view, new LinearLayout.LayoutParams(-1, 0, 1));
         root.addView(all);
-        return list;
+        return inside;
     }
 
-    private void message(String big, String small) {
+    private LinearLayout message(String big, String small) {
         root.removeAllViews();
         LinearLayout middle = ui.column();
         middle.setGravity(Gravity.CENTER);
         middle.setPadding(ui.dp(32), ui.dp(32), ui.dp(32), ui.dp(32));
-        TextView top = ui.text(big, 20, Ui.TEXT, true);
+        TextView top = ui.text(big, 21, Ui.TEXT, ui.bold);
         top.setGravity(Gravity.CENTER);
         middle.addView(top);
-        TextView under = ui.text(small, 14, Ui.MUTED, false);
+        TextView under = ui.text(small, 14, Ui.MUTED, ui.regular);
         under.setGravity(Gravity.CENTER);
-        middle.addView(under, Ui.wide(ui.dp(8)));
+        middle.addView(under, Ui.wide(ui.dp(10)));
         root.addView(middle, new FrameLayout.LayoutParams(-1, -1));
+        return middle;
     }
 
-    private void card(LinearLayout list, String name, String under, String mark, int markColor,
-                      View.OnClickListener tap) {
-        LinearLayout card = ui.column();
-        card.setBackground(ui.box(Ui.CARD, Ui.BORDER, 12));
-        card.setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(12));
-        LinearLayout top = ui.row();
-        TextView first = ui.text(name, 15.5f, Ui.TEXT, true);
-        first.setSingleLine();
-        first.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        top.addView(first, Ui.fill());
-        if (!mark.isEmpty()) {
-            TextView state = ui.text(mark, 12, markColor, true);
-            state.setPadding(ui.dp(10), 0, 0, 0);
-            top.addView(state);
-        }
-        card.addView(top);
-        TextView second = ui.text(under, 12.5f, Ui.MUTED, false);
-        second.setSingleLine();
-        second.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        card.addView(second, Ui.wide(ui.dp(2)));
-        card.setOnClickListener(tap);
-        list.addView(card, Ui.wide(ui.dp(8)));
+    private void waiting() {
+        LinearLayout middle = (LinearLayout) root.getChildAt(0);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+        params.topMargin = ui.dp(22);
+        middle.addView(new Dots(this), params);
     }
 
     // ---- Signing in, and the PCs ----
@@ -322,14 +356,14 @@ public class MainActivity extends Activity {
         shown = key;
         if (state.equals("running")) {
             screen = Screen.PCS;
-            LinearLayout bar = header("Your PCs", net.optString("user"), false);
+            LinearLayout bar = header("Your PCs", net.optString("user", "Tailscale"), false);
             if (Peer.direct == null) {
-                TextView out = ui.text("Sign out", 13, Ui.MUTED, true);
-                out.setPadding(ui.dp(10), ui.dp(8), ui.dp(6), ui.dp(8));
+                TextView out = ui.text("Sign out", 13, Ui.MUTED, ui.medium);
+                out.setPadding(ui.dp(10), ui.dp(10), ui.dp(8), ui.dp(10));
                 out.setOnClickListener(v -> confirmSignOut());
                 bar.addView(out);
             }
-            LinearLayout list = page(bar);
+            LinearLayout inside = page(bar);
             int found = 0;
             JSONArray peers = net.optJSONArray("peers");
             for (int i = 0; peers != null && i < peers.length(); i++) {
@@ -338,35 +372,51 @@ public class MainActivity extends Activity {
                 // The PC app names its PCs this way.
                 if (!dns.startsWith("t3native-")) continue;
                 String name = dns.substring(9).split("\\.")[0];
-                boolean online = peer.optBoolean("online");
                 found++;
-                card(list, name, online ? "Online" : "Looks offline", "", 0,
-                        v -> choose(peer.optString("ip"), name));
+                pcRow(inside, name, peer.optBoolean("online"), v -> choose(peer.optString("ip"), name));
             }
             if (Peer.direct != null) {
                 found++;
-                card(list, "test-pc", "Online", "", 0, v -> choose("test", "test-pc"));
+                pcRow(inside, "test-pc", true, v -> choose("test", "test-pc"));
             }
             if (found == 0) {
                 TextView none = ui.text("No PCs yet. On your PC, open T3 Code Native, go to T3 Connect, "
-                        + "turn it on and sign in to the same account.", 14, Ui.MUTED, false);
+                        + "turn it on and sign in to the same account.", 14, Ui.MUTED, ui.regular);
                 none.setPadding(ui.dp(6), ui.dp(16), ui.dp(6), 0);
-                list.addView(none);
+                inside.addView(none);
             }
             return;
         }
         screen = Screen.SIGN_IN;
-        message("T3 Native Connect", state.equals("needs-login")
+        LinearLayout middle = message("T3 Native Connect", state.equals("needs-login")
                 ? "Sign in with the same Tailscale account as your PC."
                 : state.equals("error") ? net.optString("error") : "Starting\u2026");
-        LinearLayout middle = (LinearLayout) root.getChildAt(0);
         String link = net.optString("authUrl");
         if (state.equals("needs-login") && !link.isEmpty()) {
             middle.addView(ui.button("Sign in with Tailscale", true, v -> startActivity(
-                    new Intent(Intent.ACTION_VIEW, Uri.parse(link)))), Ui.wide(ui.dp(24)));
+                    new Intent(Intent.ACTION_VIEW, Uri.parse(link)))), Ui.wide(ui.dp(28)));
         } else if (state.equals("error")) {
-            middle.addView(ui.button("Try again", true, v -> Tailnet.start(this)), Ui.wide(ui.dp(24)));
+            middle.addView(ui.button("Try again", true, v -> Tailnet.start(this)), Ui.wide(ui.dp(28)));
+        } else {
+            waiting();
         }
+    }
+
+    private void pcRow(LinearLayout into, String name, boolean online, View.OnClickListener tap) {
+        LinearLayout card = ui.row();
+        card.setBackground(ui.press(Ui.CARD, Ui.BORDER, 16));
+        card.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16));
+        View dot = new View(this);
+        dot.setBackground(ui.box(online ? Ui.SUCCESS : Ui.DIM, 0, 5));
+        card.addView(dot, new LinearLayout.LayoutParams(ui.dp(9), ui.dp(9)));
+        LinearLayout words = ui.column();
+        words.setPadding(ui.dp(14), 0, 0, 0);
+        words.addView(ui.line(name, 16, Ui.TEXT, ui.bold));
+        words.addView(ui.line(online ? "Online" : "Looks offline", 12.5f, Ui.MUTED, ui.regular),
+                Ui.wide(ui.dp(4)));
+        card.addView(words, Ui.fill());
+        card.setOnClickListener(tap);
+        into.addView(card, Ui.wide(ui.dp(10)));
     }
 
     private void confirmSignOut() {
@@ -375,8 +425,11 @@ public class MainActivity extends Activity {
                 .setMessage("This phone leaves your Tailscale account.")
                 .setPositiveButton("Sign out", (d, w) -> {
                     saved.edit().clear().apply();
+                    store.clear();
+                    library = new JSONObject();
                     pc = null;
                     network.execute(() -> {
+                        Peer.forget();
                         Tailnet.signOut();
                         handler.post(() -> {
                             Tailnet.start(this);
@@ -389,13 +442,16 @@ public class MainActivity extends Activity {
     }
 
     private void choose(String address, String name) {
+        if (!address.equals(pc)) library = new JSONObject();
         pc = address;
         pcName = name;
-        show(Screen.PAIRING);
+        // A PC this phone is already allowed on opens straight away.
+        if (address.equals(saved.getString("pc", null))) openChats();
+        else show(Screen.PAIRING);
     }
 
     private void pair() {
-        ask("POST", "/peer/request", json(), reply -> {
+        poll("POST", "/peer/request", json(), 1500, reply -> {
             String status = reply.optString("status");
             if (status.equals("allowed")) {
                 saved.edit().putString("pc", pc).putString("pcName", pcName).apply();
@@ -403,7 +459,10 @@ public class MainActivity extends Activity {
             } else if (status.equals("denied")) {
                 message("The PC said no", "Go back and try again in a minute.");
             }
-        }, failed -> message("Reaching " + pcName, failed.optString("error")));
+        }, failed -> {
+            message("Reaching " + pcName, failed.optString("error"));
+            waiting();
+        });
     }
 
     // ---- A PC's chats ----
@@ -415,18 +474,82 @@ public class MainActivity extends Activity {
         show(Screen.CHATS);
     }
 
+    private void buildChats() {
+        if (library.length() == 0) {
+            JSONObject kept = store.read("library_" + pc);
+            if (kept != null) library = kept;
+        }
+        LinearLayout all = ui.column();
+        LinearLayout bar = header(pcName, "Connecting\u2026", true);
+        all.addView(bar);
+
+        LinearLayout find = ui.row();
+        find.setBackground(ui.box(Ui.CARD, Ui.BORDER, 14));
+        find.setPadding(ui.dp(14), 0, ui.dp(8), 0);
+        ImageView glass = new ImageView(this);
+        glass.setImageDrawable(new Icon(Icon.Kind.SEARCH, Ui.DIM, ui.dp(18)));
+        find.addView(glass);
+        EditText query = new EditText(this);
+        query.setHint("Search chats");
+        query.setHintTextColor(Ui.DIM);
+        query.setTextColor(Ui.TEXT);
+        query.setTextSize(15);
+        query.setTypeface(ui.regular);
+        query.setSingleLine();
+        query.setBackground(null);
+        query.setText(search);
+        query.setPadding(ui.dp(10), ui.dp(12), 0, ui.dp(12));
+        query.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                search = s.toString();
+                fillChats();
+            }
+        });
+        find.addView(query, Ui.fill());
+        LinearLayout.LayoutParams around = Ui.wide(0);
+        around.setMargins(ui.dp(14), 0, ui.dp(14), ui.dp(4));
+        all.addView(find, around);
+
+        ScrollView view = new ScrollView(this);
+        list = ui.column();
+        list.setPadding(ui.dp(8), 0, ui.dp(8), ui.dp(96));
+        view.addView(list);
+        all.addView(view, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(all);
+
+        LinearLayout add = ui.row();
+        add.setBackground(ui.press(Ui.ACCENT, 0, 28));
+        add.setPadding(ui.dp(18), 0, ui.dp(22), 0);
+        add.setElevation(ui.dp(6));
+        ImageView plus = new ImageView(this);
+        plus.setImageDrawable(new Icon(Icon.Kind.PLUS, Ui.TEXT, ui.dp(20)));
+        add.addView(plus);
+        TextView label = ui.text("New chat", 15, Ui.TEXT, ui.bold);
+        label.setPadding(ui.dp(8), 0, 0, 0);
+        add.addView(label);
+        add.setOnClickListener(v -> openNew());
+        FrameLayout.LayoutParams corner =
+                new FrameLayout.LayoutParams(-2, ui.dp(54), Gravity.BOTTOM | Gravity.END);
+        corner.setMargins(0, 0, ui.dp(18), ui.dp(18));
+        root.addView(add, corner);
+        fillChats();
+    }
+
     private void loadLibrary() {
-        ask("GET", "/peer/library", null, reply -> {
+        String known = library.optString("have");
+        poll(known.isEmpty() ? "GET" : "POST", "/peer/library",
+                known.isEmpty() ? null : json("have", known), 2500, reply -> {
+            status.setText("Connected");
+            status.setTextColor(Ui.SUCCESS);
+            if (reply.optBoolean("same")) return;
             library = reply;
-            String key = reply.toString();
-            if (key.equals(shown)) return;
-            shown = key;
-            drawChats();
+            store.write("library_" + pc, reply);
+            fillChats();
         }, failed -> {
-            shown = "";
-            message(pcName, failed.optString("error"));
-            ((LinearLayout) root.getChildAt(0)).addView(
-                    ui.button("Your PCs", false, v -> show(Screen.PCS)), Ui.wide(ui.dp(24)));
+            status.setText("Can't reach the PC. Retrying\u2026");
+            status.setTextColor(Ui.WARNING);
         });
     }
 
@@ -446,6 +569,15 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static String ago(long then) {
+        if (then <= 0) return "";
+        long seconds = Math.max(0, System.currentTimeMillis() - then) / 1000;
+        if (seconds < 60) return "now";
+        if (seconds < 3600) return seconds / 60 + "m";
+        if (seconds < 86400) return seconds / 3600 + "h";
+        return seconds / 86400 + "d";
+    }
+
     private JSONObject runOf(String key) {
         JSONArray running = library.optJSONArray("running");
         for (int i = 0; running != null && i < running.length(); i++) {
@@ -455,53 +587,100 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    private void drawChats() {
-        ScrollView old = root.getChildCount() > 0 && root.getChildAt(0) instanceof LinearLayout
-                && ((LinearLayout) root.getChildAt(0)).getChildCount() > 1
-                && ((LinearLayout) root.getChildAt(0)).getChildAt(1) instanceof ScrollView
-                ? (ScrollView) ((LinearLayout) root.getChildAt(0)).getChildAt(1) : null;
-        int at = old == null ? 0 : old.getScrollY();
+    private boolean wanted(String text) {
+        return search.isEmpty()
+                || text.toLowerCase(Locale.ROOT).contains(search.trim().toLowerCase(Locale.ROOT));
+    }
 
-        LinearLayout bar = header(pcName, "Your chats", true);
-        bar.addView(ui.button("New", true, v -> openNew()));
-        LinearLayout list = page(bar);
+    private void section(String name) {
+        TextView label = ui.text(name, 12.5f, Ui.DIM, ui.bold);
+        label.setPadding(ui.dp(10), ui.dp(16), 0, ui.dp(6));
+        list.addView(label);
+    }
 
+    private void chatRow(String name, String under, String mark, int color, View.OnClickListener tap) {
+        LinearLayout row = ui.row();
+        row.setBackground(ui.press(Ui.BACKGROUND, 0, 12));
+        row.setPadding(ui.dp(10), ui.dp(11), ui.dp(10), ui.dp(11));
+        LinearLayout words = ui.column();
+        words.addView(ui.line(name, 15.5f, Ui.TEXT, ui.medium));
+        words.addView(ui.line(under, 12.5f, Ui.DIM, ui.regular), Ui.wide(ui.dp(5)));
+        row.addView(words, Ui.fill());
+        if (!mark.isEmpty()) {
+            TextView chip = ui.text(mark, 11.5f, color, ui.bold);
+            chip.setBackground(ui.box(color & 0x00FFFFFF | 0x22000000, 0, 10));
+            chip.setPadding(ui.dp(9), ui.dp(5), ui.dp(9), ui.dp(5));
+            LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(-2, -2);
+            gap.leftMargin = ui.dp(10);
+            row.addView(chip, gap);
+        }
+        row.setOnClickListener(tap);
+        list.addView(row, Ui.wide(ui.dp(1)));
+    }
+
+    private void fillChats() {
+        if (list == null) return;
+        list.removeAllViews();
+        if (library.length() == 0) {
+            for (int i = 0; i < 6; i++) {  // Where the chats will be.
+                View bone = new View(this);
+                bone.setBackground(ui.box(Ui.CARD, 0, 12));
+                bone.setAlpha(1 - i * 0.13f);
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, ui.dp(54));
+                params.setMargins(ui.dp(6), ui.dp(12), ui.dp(6), 0);
+                list.addView(bone, params);
+            }
+            return;
+        }
         JSONArray sessions = library.optJSONArray("sessions");
         List<String> open = new ArrayList<>();
+        boolean titled = false;
         for (int i = 0; sessions != null && i < sessions.length(); i++) {
             JSONObject session = sessions.optJSONObject(i);
             open.add(session.optString("id"));
-            String status = session.optString("status");
-            boolean waiting = status.equals("waiting");
-            String cwd = session.optString("cwd");
-            String name = session.optString("name");
-            card(list, name.isEmpty() ? folder(cwd) : name, folder(cwd) + " \u00b7 open in a terminal",
-                    waiting ? "Needs you" : status.equals("busy") ? "Working" : "Open",
-                    waiting ? Ui.WARNING : status.equals("busy") ? Ui.ACCENT : Ui.SUCCESS,
-                    v -> openChat("claude", session.optString("id"),
-                            name.isEmpty() ? folder(cwd) : name, cwd, true));
+            String state = session.optString("status"), cwd = session.optString("cwd");
+            String name = session.optString("name").isEmpty() ? folder(cwd) : session.optString("name");
+            if (!wanted(name + " " + folder(cwd))) continue;
+            if (!titled) section("Open on your PC");
+            titled = true;
+            boolean waits = state.equals("waiting"), busy = state.equals("busy");
+            chatRow(name, folder(cwd) + "  \u00b7  Terminal",
+                    waits ? "Needs you" : busy ? "Working" : "Open",
+                    waits ? Ui.WARNING : busy ? Ui.ACCENT : Ui.SUCCESS,
+                    v -> openChat("claude", session.optString("id"), name, cwd, true));
         }
         JSONArray threads = library.optJSONArray("threads");
-        for (int i = 0; threads != null && i < threads.length() && i < 80; i++) {
+        titled = false;
+        for (int i = 0, count = 0; threads != null && i < threads.length() && count < 60; i++) {
             JSONObject thread = threads.optJSONObject(i);
             String id = thread.optString("id"), from = thread.optString("source");
-            if (open.contains(id)) continue;
+            String name = thread.optString("title"), path = thread.optString("project");
+            if (open.contains(id) || !wanted(name + " " + folder(path))) continue;
+            if (!titled) section("Recent");
+            titled = true;
+            count++;
             JSONObject going = runOf(from + id);
-            boolean asking = going != null && going.optBoolean("asking");
-            card(list, thread.optString("title"),
-                    folder(thread.optString("project")) + " \u00b7 " + agentName(from),
-                    going == null ? "" : asking ? "Approval" : "Working",
-                    asking ? Ui.WARNING : Ui.ACCENT,
-                    v -> openChat(from, id, thread.optString("title"), thread.optString("project"), false));
+            boolean needs = going != null && going.optBoolean("asking");
+            String age = ago(thread.optLong("updated"));
+            chatRow(name, folder(path) + "  \u00b7  " + agentName(from)
+                            + (age.isEmpty() ? "" : "  \u00b7  " + age),
+                    going == null ? "" : needs ? "Approval" : "Working",
+                    needs ? Ui.WARNING : Ui.ACCENT,
+                    v -> openChat(from, id, name, path, false));
         }
         if (list.getChildCount() == 0) {
-            list.addView(ui.text("No chats on that PC yet.", 14, Ui.MUTED, false), Ui.wide(ui.dp(16)));
+            TextView none = ui.text(search.isEmpty() ? "No chats on that PC yet." : "No chat matches.",
+                    14, Ui.MUTED, ui.regular);
+            none.setPadding(ui.dp(10), ui.dp(20), 0, 0);
+            list.addView(none);
         }
-        View view = (View) list.getParent();
-        view.post(() -> view.scrollTo(0, at));
     }
 
     // ---- One chat ----
+
+    private String chatKey() {
+        return "chat_" + source + "_" + chatId;
+    }
 
     private void openChat(String from, String id, String name, String path, boolean terminal) {
         source = from;
@@ -511,48 +690,69 @@ public class MainActivity extends Activity {
         inTerminal = terminal;
         have = "";
         sending = false;
+        more = false;
+        loaded = false;
+        limit = PAGE;
         history = new JSONArray();
         events.clear();
         asks.clear();
+        opened.clear();
         JSONObject going = runOf(from + id);
         run = going == null ? "" : going.optString("run");
         prompt = going == null ? "" : going.optString("prompt");
+        // What was here last time shows at once.
+        JSONObject kept = id.isEmpty() ? null : store.read(chatKey());
+        if (kept != null) {
+            history = kept.optJSONArray("messages");
+            if (history == null) history = new JSONArray();
+            have = kept.optString("have");
+            more = kept.optBoolean("more");
+            loaded = true;
+        }
         draft = "";
         input = null;
         show(Screen.CHAT);
-        if (!run.isEmpty()) loadMessages();  // What came before the reply that is streaming.
+        if (!run.isEmpty()) loadHistory();  // What came before the reply that is streaming.
     }
 
     private void buildChat() {
         LinearLayout all = ui.column();
-        all.addView(header(title, folder(project) + (inTerminal ? " \u00b7 in a terminal on " : " \u00b7 ")
+        all.addView(header(title, folder(project) + (inTerminal ? "  \u00b7  in a terminal on " : "  \u00b7  ")
                 + pcName, true));
+        View rule = new View(this);
+        rule.setBackgroundColor(Ui.BORDER);
+        all.addView(rule, new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(1) / 2)));
         scroll = new ScrollView(this);
         messages = ui.column();
-        messages.setPadding(ui.dp(14), ui.dp(4), ui.dp(14), ui.dp(12));
+        messages.setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(16));
         scroll.addView(messages);
         all.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        // The newest stays in view when the keyboard or an approval card takes room.
+        scroll.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (b - t < ob - ot) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        });
         below = ui.column();
-        below.setPadding(ui.dp(12), 0, ui.dp(12), 0);
+        below.setPadding(ui.dp(10), 0, ui.dp(10), 0);
         all.addView(below);
 
         LinearLayout composer = ui.column();
-        composer.setBackground(ui.box(Ui.CARD, Ui.BORDER, 16));
-        composer.setPadding(ui.dp(12), ui.dp(4), ui.dp(8), ui.dp(8));
-        input = field("Ask anything");
+        composer.setBackground(ui.box(Ui.CARD, Ui.BORDER, 24));
+        composer.setPadding(ui.dp(14), ui.dp(4), ui.dp(8), ui.dp(8));
+        input = field(inTerminal ? "Type into the terminal" : "Ask anything");
         input.setText(draft);
         composer.addView(input);
         LinearLayout under = ui.row();
         if (!inTerminal) under.addView(accessChip(), new LinearLayout.LayoutParams(-2, -2));
         under.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        action = ui.button("Send", true, v -> sendOrStop());
+        action = ui.iconButton(Icon.Kind.SEND, Ui.TEXT, Ui.ACCENT, 40, "Send", v -> sendOrStop());
         under.addView(action);
-        composer.addView(under, Ui.wide(ui.dp(4)));
+        composer.addView(under, Ui.wide(ui.dp(2)));
         LinearLayout.LayoutParams around = Ui.wide(ui.dp(8));
         around.setMargins(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(10));
         all.addView(composer, around);
         root.addView(all);
         draw();
+        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
     }
 
     private EditText field(String hint) {
@@ -566,14 +766,19 @@ public class MainActivity extends Activity {
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         field.setMaxLines(6);
-        field.setPadding(ui.dp(2), ui.dp(8), ui.dp(2), ui.dp(8));
+        field.setPadding(ui.dp(2), ui.dp(10), ui.dp(2), ui.dp(8));
         return field;
     }
 
     /** What the agent may do without asking, for the messages sent from here. */
     private TextView accessChip() {
-        TextView chip = ui.text(ACCESS[saved.getInt("access", 0)], 13, Ui.MUTED, true);
-        chip.setPadding(ui.dp(4), ui.dp(8), ui.dp(12), ui.dp(8));
+        TextView chip = ui.text(ACCESS[saved.getInt("access", 0)], 12.5f, Ui.MUTED, ui.medium);
+        chip.setBackground(ui.press(Ui.RAISED, 0, 14));
+        chip.setPadding(ui.dp(12), ui.dp(7), ui.dp(10), ui.dp(7));
+        chip.setCompoundDrawablePadding(ui.dp(4));
+        Icon arrow = new Icon(Icon.Kind.CHEVRON, Ui.MUTED, ui.dp(14));
+        arrow.setBounds(0, 0, ui.dp(14), ui.dp(14));
+        chip.setCompoundDrawables(null, null, arrow, null);
         chip.setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setTitle("What may it do on your PC?")
                 .setItems(new String[] {
@@ -587,29 +792,50 @@ public class MainActivity extends Activity {
         return chip;
     }
 
+    private JSONObject wantedMessages() {
+        return json("source", source, "id", chatId, "have", have, "limit", limit);
+    }
+
+    private void tookMessages(JSONObject reply) {
+        boolean first = !loaded;
+        loaded = true;
+        if (reply.optBoolean("same")) {
+            if (first) draw();
+            return;
+        }
+        have = reply.optString("have");
+        history = reply.optJSONArray("messages");
+        if (history == null) history = new JSONArray();
+        more = reply.optBoolean("more");
+        if (limit == PAGE) store.write(chatKey(), reply);
+        draw();
+    }
+
+    private void loadHistory() {
+        if (chatId.isEmpty()) return;
+        ask("POST", "/peer/messages", wantedMessages(), this::tookMessages, null);
+    }
+
     private void loadMessages() {
         if (chatId.isEmpty()) return;
-        ask("POST", "/peer/messages", json("source", source, "id", chatId, "have", have), reply -> {
-            if (reply.optBoolean("same")) return;
-            have = reply.optString("have");
-            history = reply.optJSONArray("messages");
-            if (history == null) history = new JSONArray();
-            draw();
-        }, failed -> {
+        poll("POST", "/peer/messages", wantedMessages(), 2000, this::tookMessages, failed -> {
             // The next round tries again; say so only when there is nothing to show.
-            if (history.length() == 0 && messages.getChildCount() == 0)
-                messages.addView(ui.text(failed.optString("error"), 14, Ui.ERROR, false));
+            if (!loaded && messages.getChildCount() <= 1) {
+                messages.removeAllViews();
+                messages.addView(ui.text(failed.optString("error"), 14, Ui.ERROR, ui.regular));
+            }
         });
     }
 
     private void loadEvents() {
         final String reading = run;
         final int from = events.size();
-        ask("POST", "/peer/events", json("run", reading, "from", from), reply -> {
-            if (!reading.equals(run) || from != events.size()) return;  // Asked twice.
-            JSONArray more = reply.optJSONArray("events");
-            for (int i = 0; more != null && i < more.length(); i++) {
-                JSONObject one = more.optJSONObject(i);
+        // Held by the PC until the reply says something, so words arrive as they are written.
+        poll("POST", "/peer/events", json("run", reading, "from", from, "wait", 12000), 300, reply -> {
+            if (!reading.equals(run) || from != events.size()) return;
+            JSONArray fresh = reply.optJSONArray("events");
+            for (int i = 0; fresh != null && i < fresh.length(); i++) {
+                JSONObject one = fresh.optJSONObject(i);
                 events.add(one);
                 String type = one.optString("type");
                 if (type.equals("ask")) {
@@ -622,7 +848,7 @@ public class MainActivity extends Activity {
                 }
             }
             if (reply.optBoolean("done")) finishReply();
-            if (more != null && more.length() > 0 || reply.optBoolean("done")) draw();
+            if (fresh != null && fresh.length() > 0 || reply.optBoolean("done")) draw();
         }, failed -> {
             if (failed.optString("error").equals("That reply is gone.")) {
                 run = "";
@@ -639,6 +865,7 @@ public class MainActivity extends Activity {
         events.clear();
         asks.clear();
         run = "";
+        prompt = "";
         have = "";
     }
 
@@ -685,44 +912,150 @@ public class MainActivity extends Activity {
         return out;
     }
 
-    private void draw() {
-        if (screen != Screen.CHAT) return;
-        boolean atEnd = scroll.getScrollY() + scroll.getHeight() >= messages.getHeight() - ui.dp(60);
+    /** One thing in the chat. The key says when its view has to be made again. */
+    private static final class Item {
+        final String key, role, text;
+        final List<String> steps;
+
+        Item(String role, String text, List<String> steps, String key) {
+            this.role = role;
+            this.text = text;
+            this.steps = steps;
+            this.key = key;
+        }
+    }
+
+    private List<Item> items() {
+        List<Item> out = new ArrayList<>();
+        if (more) out.add(new Item("earlier", "", null, "earlier"));
         JSONArray all = conversation();
-        messages.removeAllViews();
-        int from = Math.max(0, all.length() - 120);
-        for (int i = from; i < all.length(); i++) {
-            JSONObject one = all.optJSONObject(i);
-            String role = one.optString("role"), text = one.optString("text");
-            if (role.equals("user")) {
-                int files = text.indexOf("\n\nAttached files:\n");
-                TextView bubble = ui.text(files < 0 ? text : text.substring(0, files), 15.5f, Ui.TEXT, false);
+        List<String> steps = new ArrayList<>();
+        for (int i = 0; i <= all.length(); i++) {
+            JSONObject one = i < all.length() ? all.optJSONObject(i) : null;
+            String role = one == null ? "" : one.optString("role");
+            if (role.equals("tool") || role.equals("agent")) {
+                steps.add(one.optString("text"));
+                continue;
+            }
+            if (!steps.isEmpty()) {
+                String group = "g" + out.size();
+                out.add(new Item("steps", group, steps,
+                        group + opened.contains(group) + steps));
+                steps = new ArrayList<>();
+            }
+            if (one != null)
+                out.add(new Item(role, one.optString("text"), null, role + one.optString("text")));
+        }
+        if (!run.isEmpty() && asks.isEmpty()) out.add(new Item("typing", "", null, "typing"));
+        if (out.isEmpty()) {
+            out.add(loaded || chatId.isEmpty() ? new Item("none", "", null, "none")
+                    : new Item("loading", "", null, "loading"));
+        }
+        return out;
+    }
+
+    private View view(Item item) {
+        switch (item.role) {
+            case "user": {
+                int files = item.text.indexOf("\n\nAttached files:\n");
+                TextView bubble = ui.text(files < 0 ? item.text : item.text.substring(0, files),
+                        15.5f, Ui.TEXT, ui.regular);
                 bubble.setTextIsSelectable(true);
-                bubble.setBackground(ui.box(Ui.RAISED, 0, 16));
-                bubble.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10));
+                bubble.setBackground(ui.box(Ui.RAISED, 0, 20));
+                bubble.setPadding(ui.dp(15), ui.dp(11), ui.dp(15), ui.dp(11));
                 LinearLayout right = ui.row();
                 right.setGravity(Gravity.END);
-                right.setPadding(ui.dp(40), 0, 0, 0);
+                right.setPadding(ui.dp(44), ui.dp(8), 0, 0);
                 right.addView(bubble);
-                messages.addView(right, Ui.wide(ui.dp(14)));
-            } else if (role.equals("assistant")) {
-                messages.addView(ui.reply(text), Ui.wide(ui.dp(10)));
-            } else {
-                boolean error = role.equals("error");
-                TextView step = ui.text(text, 12.5f, error ? Ui.ERROR : Ui.MUTED, false);
-                if (!error) {
-                    step.setSingleLine();
-                    step.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                }
-                messages.addView(step, Ui.wide(ui.dp(6)));
+                return right;
+            }
+            case "assistant":
+                return ui.reply(item.text);
+            case "steps":
+                return steps(item);
+            case "error": {
+                TextView error = ui.text(item.text, 13, Ui.ERROR, ui.regular);
+                error.setBackground(ui.box(0x1AF87171, 0, 12));
+                error.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
+                return error;
+            }
+            case "typing":
+                return new Dots(this);
+            case "earlier": {
+                TextView earlier = ui.text("Show earlier messages", 13, Ui.MUTED, ui.medium);
+                earlier.setGravity(Gravity.CENTER);
+                earlier.setPadding(0, ui.dp(12), 0, ui.dp(8));
+                earlier.setOnClickListener(v -> {
+                    limit = Math.min(600, limit * 3);
+                    have = "";
+                    earlier.setText("Loading\u2026");
+                    loadHistory();
+                });
+                return earlier;
+            }
+            case "loading":
+                return new Dots(this);
+            default: {
+                TextView none = ui.text("Nothing here yet.", 14, Ui.DIM, ui.regular);
+                none.setGravity(Gravity.CENTER);
+                none.setPadding(0, ui.dp(40), 0, 0);
+                return none;
             }
         }
-        if (!run.isEmpty() && asks.isEmpty())
-            messages.addView(ui.text("Working\u2026", 13.5f, Ui.MUTED, false), Ui.wide(ui.dp(12)));
+    }
+
+    /** The tools used between two pieces of prose: the last few, the rest folded away. */
+    private View steps(Item item) {
+        LinearLayout box = ui.column();
+        box.setPadding(ui.dp(2), ui.dp(2), 0, ui.dp(2));
+        boolean all = opened.contains(item.text);
+        int from = all ? 0 : Math.max(0, item.steps.size() - 3);
+        if (item.steps.size() > 3) {
+            TextView fold = ui.text(all ? "Show fewer steps" : "+ " + from + " earlier steps",
+                    12.5f, Ui.MUTED, ui.medium);
+            fold.setPadding(ui.dp(14), ui.dp(5), 0, ui.dp(5));
+            fold.setOnClickListener(v -> {
+                if (!opened.remove(item.text)) opened.add(item.text);
+                draw();
+            });
+            box.addView(fold);
+        }
+        for (int i = from; i < item.steps.size(); i++) {
+            LinearLayout row = ui.row();
+            View dot = new View(this);
+            dot.setBackground(ui.box(Ui.DIM, 0, 3));
+            row.addView(dot, new LinearLayout.LayoutParams(ui.dp(5), ui.dp(5)));
+            TextView step = ui.line(item.steps.get(i).replaceAll("\\s+", " "), 12.5f, Ui.DIM, ui.regular);
+            step.setPadding(ui.dp(9), ui.dp(5), 0, ui.dp(5));
+            row.addView(step, Ui.fill());
+            box.addView(row);
+        }
+        return box;
+    }
+
+    /** Brings the chat up to date, keeping the views of everything that hasn't changed. */
+    private void draw() {
+        if (screen != Screen.CHAT || messages == null) return;
+        boolean atEnd = scroll.getScrollY() + scroll.getHeight() >= messages.getHeight() - ui.dp(80);
+        List<Item> items = items();
+        int same = 0;
+        while (same < items.size() && same < messages.getChildCount()
+                && items.get(same).key.equals(messages.getChildAt(same).getTag())) same++;
+        boolean changed = same < items.size() || same < messages.getChildCount();
+        if (same < messages.getChildCount()) messages.removeViews(same, messages.getChildCount() - same);
+        for (int i = same; i < items.size(); i++) {
+            View view = view(items.get(i));
+            view.setTag(items.get(i).key);
+            LinearLayout.LayoutParams params = Ui.wide(ui.dp(12));
+            if (items.get(i).role.equals("typing")) params.width = -2;
+            messages.addView(view, params);
+        }
         drawAsk();
-        action.setText(run.isEmpty() ? "Send" : "Stop");
-        action.setBackground(ui.box(run.isEmpty() ? Ui.ACCENT : Ui.RAISED, 0, 10));
-        if (atEnd) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        boolean stop = !run.isEmpty();
+        action.setImageDrawable(new Icon(stop ? Icon.Kind.STOP : Icon.Kind.SEND, Ui.TEXT, ui.dp(22)));
+        action.setBackground(ui.press(stop ? 0xFF2A2A2A : Ui.ACCENT, 0, 20));
+        action.setContentDescription(stop ? "Stop" : "Send");
+        if (changed && atEnd) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
     }
 
     private void drawAsk() {
@@ -733,7 +1066,7 @@ public class MainActivity extends Activity {
                 JSONObject session = sessions.optJSONObject(i);
                 if (session.optString("id").equals(chatId) && session.optString("status").equals("waiting"))
                     below.addView(ui.text("It is asking something in the terminal. Answer it on the PC.",
-                            13, Ui.WARNING, false));
+                            13, Ui.WARNING, ui.regular));
             }
         }
         if (asks.isEmpty()) return;
@@ -741,25 +1074,24 @@ public class MainActivity extends Activity {
         String tool = request.optString("tool"), detail = request.optString("detail");
         boolean plan = tool.equals("ExitPlanMode");
         LinearLayout card = ui.column();
-        card.setBackground(ui.box(Ui.CARD, plan ? Ui.ACCENT : Ui.WARNING, 14));
-        card.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
+        card.setBackground(ui.box(Ui.CARD, plan ? Ui.ACCENT : Ui.WARNING, 18));
+        card.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14));
         card.addView(ui.text(plan ? "Claude has a plan"
-                : tool.equals("Bash") || tool.equals("PowerShell") ? "Claude wants to run a command"
-                : "Claude wants to use " + tool, 14.5f, Ui.TEXT, true));
+                : tool.equals("Bash") || tool.equals("PowerShell") ? "Run this command?"
+                : "Allow " + tool + "?", 15, Ui.TEXT, ui.bold));
         if (!plan) {
             TextView what = ui.text(detail.length() > 500 ? detail.substring(0, 500) + "\u2026" : detail,
-                    12, Ui.MUTED, false);
-            what.setTypeface(Typeface.MONOSPACE);
+                    12, Ui.MUTED, Typeface.MONOSPACE);
             what.setMaxLines(8);
-            card.addView(what, Ui.wide(ui.dp(6)));
+            card.addView(what, Ui.wide(ui.dp(8)));
         }
         LinearLayout buttons = ui.row();
-        buttons.setGravity(Gravity.END);
-        buttons.addView(ui.button(plan ? "Keep planning" : "Deny", false, v -> answer(request, false)));
-        LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(-2, -2);
-        gap.leftMargin = ui.dp(8);
+        buttons.addView(ui.button(plan ? "Keep planning" : "Deny", false, v -> answer(request, false)),
+                Ui.fill());
+        LinearLayout.LayoutParams gap = Ui.fill();
+        gap.leftMargin = ui.dp(10);
         buttons.addView(ui.button(plan ? "Build it" : "Allow", true, v -> answer(request, true)), gap);
-        card.addView(buttons, Ui.wide(ui.dp(10)));
+        card.addView(buttons, Ui.wide(ui.dp(14)));
         below.addView(card);
     }
 
@@ -789,20 +1121,23 @@ public class MainActivity extends Activity {
                 sending = false;
                 have = "";
                 hideKeyboard();
+                again(0);
             }, failed -> unsent(words, failed));
             return;
         }
         prompt = words;
         events.clear();
         draw();
+        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
         ask("POST", "/peer/send", json("source", source, "id", chatId, "project", project,
                 "provider", source, "prompt", words, "access", saved.getInt("access", 0)), reply -> {
             sending = false;
             run = reply.optString("run");
             draw();
             hideKeyboard();
-            visit++;  // Start asking for the reply's events at their own pace.
-            tick(visit);
+            visit++;  // Drop the slower round that was on its way and follow the reply.
+            asking = false;
+            again(0);
         }, failed -> unsent(words, failed));
     }
 
@@ -828,40 +1163,53 @@ public class MainActivity extends Activity {
         show(Screen.NEW);
     }
 
+    private View choice(String label, TextView value, View.OnClickListener tap) {
+        LinearLayout row = ui.row();
+        row.setBackground(ui.press(Ui.CARD, Ui.BORDER, 14));
+        row.setPadding(ui.dp(16), ui.dp(15), ui.dp(14), ui.dp(15));
+        row.addView(ui.text(label, 14, Ui.MUTED, ui.regular));
+        value.setGravity(Gravity.END);
+        value.setPadding(ui.dp(12), 0, ui.dp(8), 0);
+        row.addView(value, Ui.fill());
+        ImageView arrow = new ImageView(this);
+        arrow.setImageDrawable(new Icon(Icon.Kind.CHEVRON, Ui.DIM, ui.dp(18)));
+        row.addView(arrow);
+        row.setOnClickListener(tap);
+        return row;
+    }
+
     private void buildNew() {
-        LinearLayout list = page(header("New chat", pcName, true));
+        LinearLayout inside = page(header("New chat", pcName, true));
         JSONArray projects = library.optJSONArray("projects");
-        TextView where = ui.button("", false, null);
-        where.setText("Project:  " + folder(newProject));
-        where.setOnClickListener(v -> {
+        TextView where = ui.line(folder(newProject), 14.5f, Ui.TEXT, ui.bold);
+        inside.addView(choice("Project", where, v -> {
             String[] names = new String[projects.length()];
             for (int i = 0; i < names.length; i++) names[i] = projects.optJSONObject(i).optString("name");
             new AlertDialog.Builder(this).setTitle("Project").setItems(names, (d, which) -> {
                 newProject = projects.optJSONObject(which).optString("path");
-                where.setText("Project:  " + folder(newProject));
+                where.setText(folder(newProject));
             }).show();
-        });
-        list.addView(where, Ui.wide(ui.dp(8)));
+        }), Ui.wide(ui.dp(8)));
 
         JSONArray agents = library.optJSONArray("agents");
-        TextView who = ui.button("Agent:  " + agentName(newAgent), false, null);
-        who.setOnClickListener(v -> {
+        TextView who = ui.line(agentName(newAgent), 14.5f, Ui.TEXT, ui.bold);
+        inside.addView(choice("Agent", who, v -> {
+            if (agents == null) return;
             String[] names = new String[agents.length()];
             for (int i = 0; i < names.length; i++) names[i] = agentName(agents.optString(i));
             new AlertDialog.Builder(this).setTitle("Agent").setItems(names, (d, which) -> {
                 newAgent = agents.optString(which);
-                who.setText("Agent:  " + agentName(newAgent));
+                who.setText(agentName(newAgent));
             }).show();
-        });
-        list.addView(who, Ui.wide(ui.dp(8)));
+        }), Ui.wide(ui.dp(8)));
 
         input = field("What should it do?");
         input.setText(draft);
-        input.setMinLines(4);
+        input.setMinLines(5);
         input.setGravity(Gravity.TOP);
-        input.setBackground(ui.box(Ui.CARD, Ui.BORDER, 14));
-        input.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
-        list.addView(input, Ui.wide(ui.dp(12)));
+        input.setBackground(ui.box(Ui.CARD, Ui.BORDER, 18));
+        input.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14));
+        inside.addView(input, Ui.wide(ui.dp(14)));
 
         LinearLayout under = ui.row();
         under.addView(accessChip(), new LinearLayout.LayoutParams(-2, -2));
@@ -873,7 +1221,7 @@ public class MainActivity extends Activity {
             input.setText(words);
             sendOrStop();
         }));
-        list.addView(under, Ui.wide(ui.dp(12)));
+        inside.addView(under, Ui.wide(ui.dp(14)));
     }
 
     private void hideKeyboard() {
@@ -881,6 +1229,7 @@ public class MainActivity extends Activity {
         if (focused != null) {
             ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
                     .hideSoftInputFromWindow(focused.getWindowToken(), 0);
+            focused.clearFocus();
         }
     }
 }
