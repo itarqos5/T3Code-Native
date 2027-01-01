@@ -116,7 +116,7 @@ std::vector<Flag> flags() {
     ui::Model& m = state.model;
     return {{"sidebar", &m.sidebarOpen}, {"panel", &m.panelOpen}, {"confirmRemove", &m.confirmRemove},
             {"wideChat", &m.wideChat}, {"allProjects", &m.allProjects}, {"animations", &m.animations},
-            {"snow", &m.snow}, {"agentBrowser", &m.agentBrowser}, {"showTools", &m.showTools}, {"flash", &m.flash}, {"sound", &m.sound},
+            {"snow", &m.snow}, {"plan", &m.plan}, {"agentBrowser", &m.agentBrowser}, {"showTools", &m.showTools}, {"flash", &m.flash}, {"sound", &m.sound},
             {"claudeEnabled", &m.enabled[0]}, {"codexEnabled", &m.enabled[1]},
             {"opencodeEnabled", &m.enabled[2]}, {"antigravityEnabled", &m.enabled[3]}};
 }
@@ -644,6 +644,9 @@ void finishRun(HWND window) {
         item.before = state.run.conversation;
         item.paused |= failed;
     }
+    // Claude asks for the yes during the reply; the others are asked for it afterwards.
+    if (state.run.plan && !failed && state.run.provider != ui::kClaude)
+        state.model.planReady = state.run.key;
     state.run.conversation.clear();
     changesFor.clear();  // The reply may have edited files.
     // Without a real thread there is nothing new to list, and listing would hide the error.
@@ -1436,6 +1439,8 @@ bool deliver(HWND window, int index, const std::string& prompt,
     run = {};
     run.active = true;
     run.provider = provider;
+    run.plan = model.plan;
+    model.planReady.clear();
     run.started = GetTickCount64();
     run.id = std::to_string(GetCurrentProcessId()) + "-" + std::to_string(run.started);
 
@@ -1443,7 +1448,7 @@ bool deliver(HWND window, int index, const std::string& prompt,
     body.set("run", run.id).set("provider", kProviderIds[provider]);
     body.set("project", project).set("prompt", prompt);
     body.set("model", model.chosenModel[provider]).set("effort", model.effort[provider]);
-    body.set("access", model.access);
+    body.set("access", model.access).set("plan", model.plan);
     if (model.agentBrowser) body.set("browser", agent_browser::pipe());
     body.set("session", session);
     body.set("attachments", std::move(paths));

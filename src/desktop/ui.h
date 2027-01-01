@@ -326,6 +326,7 @@ struct Model {
     bool turnLoading = false;
     std::vector<Ask> asks;
     std::string askingKey;  // The thread whose reply is waiting.
+    std::string planReady;  // The thread with a plan to build, for agents that can't ask for a yes.
     std::vector<Suggestion> suggestions;
     int suggestion = 0;
     char suggesting = 0;  // '@', '$' or '/' while that menu is open.
@@ -372,6 +373,7 @@ struct Model {
     // Preferences
     bool snow = false;
     bool agentBrowser = true;  // Agents may use the built-in browser.
+    bool plan = false;         // The agent proposes before it changes anything.
     bool showTools = true;
     bool flash = true;   // Flash the taskbar when a reply finishes elsewhere.
     bool sound = false;
@@ -421,7 +423,7 @@ enum class Action {
     ToggleTerminal, TerminalRestart, TerminalClose,
     OpenPulls, OpenIssues, HubState, HubRefresh, HubOpen, HubCheckout,
     OpenUsage, UsageTab, UsageRange, UsageRefresh, UsageClose, UsageSwitch, UsageAllow,
-    ViewTurn, Rewind, AllChanges, AskAllow, AskAlways, AskDeny, PickSuggestion,
+    ViewTurn, Rewind, AllChanges, AskAllow, AskAlways, AskDeny, PickSuggestion, TogglePlan, PlanBuild, PlanKeep,
     ToggleAgents, PickAgent, FocusField, ToggleDiff, ClosePane, GitRefresh, GitOpenFile, GitStage, GitCommit, GitPull, GitPush,
 };
 

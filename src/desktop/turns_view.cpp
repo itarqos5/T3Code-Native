@@ -7,10 +7,35 @@
 namespace ui {
 
 // Above the message box, while a reply waits to be allowed. Returns the height used.
+// A plan is read in the chat above; the card only asks whether to start on it.
+float planCard(View& view, float x, float composerTop, float width, const char* who, Action yes,
+               Action no) {
+    SkCanvas& canvas = view.canvas;
+    const float height = 104;
+    const SkRect r = SkRect::MakeXYWH(x + 14, composerTop - height - 8, width - 28, height);
+    box(canvas, r, 14, colors().card, colors().accent);
+    icon(canvas, kThreads, r.left() + 16, r.top() + 14, 16, colors().accent);
+    text(canvas, who + std::string(" has a plan"), r.left() + 42, r.top() + 27, font(13.5f, true),
+         colors().text);
+    text(canvas, fit("Start building it, or say what to change.", font(12.5f), r.width() - 32),
+         r.left() + 16, r.top() + 50, font(12.5f), colors().muted);
+    const float top = r.bottom() - 42;
+    view.button(SkRect::MakeXYWH(r.right() - 104, top, 92, 30), "Build it", yes, 0, true, true);
+    view.button(SkRect::MakeXYWH(r.right() - 234, top, 122, 30), "Keep planning", no, 0, false, true);
+    return height + 8;
+}
+
 float askCard(View& view, float x, float composerTop, float width) {
     SkCanvas& canvas = view.canvas;
     const Model& model = view.model;
+    if (!model.runningHere && model.thread >= 0 && !model.newThread && !model.planReady.empty() &&
+        model.planReady == model.threads[model.thread].source + model.threads[model.thread].id)
+        return planCard(view, x, composerTop, width,
+                        model.threads[model.thread].source == "codex" ? "Codex" : "The agent",
+                        Action::PlanBuild, Action::PlanKeep);
     if (!model.runningHere || model.asks.empty()) return 0;
+    if (model.asks.front().tool == "ExitPlanMode")
+        return planCard(view, x, composerTop, width, "Claude", Action::AskAllow, Action::AskDeny);
     const Ask& ask = model.asks.front();
     const SkFont mono = monoFont(12);
     const float room = width - 28 - 32;

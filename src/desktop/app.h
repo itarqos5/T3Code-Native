@@ -45,6 +45,7 @@ struct Run {
     bool breakNext = false;
     bool kept = false;  // Continues an existing thread, which keeps its id.
     bool stopped = false;
+    bool plan = false;  // Asked to plan only.
     std::string id;
     std::string key;  // source + id of its thread.
     int provider = 0;

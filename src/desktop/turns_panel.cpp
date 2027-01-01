@@ -344,6 +344,10 @@ bool turnAction(HWND window, ui::Action action, int arg) {
             model.asks.erase(model.asks.begin());
             const bool allow = action != ui::Action::AskDeny;
             answer(window, asked.id, allow);
+            if (allow && asked.tool == "ExitPlanMode") {
+                model.plan = false;
+                keepSettings();
+            }
             if (action != ui::Action::AskAlways) break;
             alwaysAllowed.insert(state.run.key + "\n" + asked.tool);
             std::erase_if(model.asks, [&](const ui::Ask& other) {
@@ -353,6 +357,25 @@ bool turnAction(HWND window, ui::Action action, int arg) {
             });
             break;
         }
+        case ui::Action::TogglePlan:
+            model.plan = !model.plan;
+            if (!model.plan) model.planReady.clear();
+            keepSettings();
+            break;
+        case ui::Action::PlanKeep:
+            model.planReady.clear();
+            editor::focus();
+            break;
+        case ui::Action::PlanBuild:
+            model.plan = false;
+            model.planReady.clear();
+            keepSettings();
+            {  // Anything already typed goes along with it.
+                const std::string typed = editor::text();
+                editor::set(typed.empty() ? "Implement the plan." : "Implement the plan.\n\n" + typed);
+            }
+            sendMessage(window);
+            break;
         case ui::Action::PickSuggestion: pickSuggestion(window, arg); break;
         default: return false;
     }

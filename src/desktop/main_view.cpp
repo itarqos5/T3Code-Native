@@ -562,7 +562,12 @@ void composerFooter(View& view, float x, float top, float width) {
         text(canvas, label, left + 24, middle + 4.5f, f, colors().muted);
         return r;
     };
-    item(x + 9, kFolder, "Current checkout", Action::OpenFolder, shownProject(model));
+    const SkRect folder =
+        item(x + 9, kFolder, "Current checkout", Action::OpenFolder, shownProject(model));
+    // A session in a terminal keeps its own mode.
+    if (!liveShown(model))
+        item(folder.right() + 6, model.plan ? kThreads : kBot, model.plan ? "Plan" : "Build",
+             Action::TogglePlan, 0);
 
     constexpr const char* kAccess[] = {"Restricted", "Edit files", "Full access"};
     const std::string access = kAccess[model.access];
