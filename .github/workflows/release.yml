@@ -1,0 +1,45 @@
+name: Release
+
+# Push a tag named v followed by what VERSION reads, e.g. v1.0.0-nightly-0.4.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the tag against VERSION
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -TotalCount 1).Trim()
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME, but VERSION reads $version." }
+          "VERSION=$version" >> $env:GITHUB_ENV
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: src/t3net/go.mod
+          cache-dependency-path: src/t3net/go.sum
+      - name: Build
+        run: ./build.ps1 -Out ci
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $setup = "build/ci/bin/T3Setup-$env:VERSION.exe"
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          $notes = @"
+          Download **T3Setup-$env:VERSION.exe** and run it. It installs for your user without admin rights, and updates an older install in place.
+
+          The setup is not code-signed, so Windows SmartScreen may warn about it (**More info**, then **Run anyway**).
+
+          Needs 64-bit Windows 10 or 11, and at least one of Claude Code, Codex CLI, OpenCode or Antigravity CLI.
+
+          SHA-256: ``$hash``
+          "@
+          $early = if ($env:VERSION -match 'nightly') { '--prerelease' } else { '--latest' }
+          gh release create $env:GITHUB_REF_NAME $setup --title "T3 Code Native $env:VERSION" --notes $notes --generate-notes $early
