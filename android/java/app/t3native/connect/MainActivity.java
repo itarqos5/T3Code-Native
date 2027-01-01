@@ -729,7 +729,7 @@ public class MainActivity extends Activity {
         all.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         // The newest stays in view when the keyboard or an approval card takes room.
         scroll.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            if (b - t < ob - ot) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+            if (b - t < ob - ot) toEnd();
         });
         below = ui.column();
         below.setPadding(ui.dp(10), 0, ui.dp(10), 0);
@@ -752,7 +752,13 @@ public class MainActivity extends Activity {
         all.addView(composer, around);
         root.addView(all);
         draw();
-        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        toEnd();
+    }
+
+    /** Shows the newest. Not fullScroll, which also takes the typing focus into a message. */
+    private void toEnd() {
+        final ScrollView view = scroll;
+        view.post(() -> view.scrollTo(0, view.getChildAt(0).getHeight()));
     }
 
     private EditText field(String hint) {
@@ -1055,7 +1061,7 @@ public class MainActivity extends Activity {
         action.setImageDrawable(new Icon(stop ? Icon.Kind.STOP : Icon.Kind.SEND, Ui.TEXT, ui.dp(22)));
         action.setBackground(ui.press(stop ? 0xFF2A2A2A : Ui.ACCENT, 0, 20));
         action.setContentDescription(stop ? "Stop" : "Send");
-        if (changed && atEnd) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        if (changed && atEnd) toEnd();
     }
 
     private void drawAsk() {
@@ -1128,7 +1134,7 @@ public class MainActivity extends Activity {
         prompt = words;
         events.clear();
         draw();
-        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        toEnd();
         ask("POST", "/peer/send", json("source", source, "id", chatId, "project", project,
                 "provider", source, "prompt", words, "access", saved.getInt("access", 0)), reply -> {
             sending = false;
