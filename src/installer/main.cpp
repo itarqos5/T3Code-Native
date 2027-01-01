@@ -1,6 +1,7 @@
 // Setup's window: installs, updates and removes T3 Code Native (install.cpp does the work).
 //   T3Setup-<version>.exe                the screens
 //   T3Setup-<version>.exe --silent        install or update with the choices made last time
+//   ... --silent --relaunch               and open the app afterwards, as its own updater asks
 //   Uninstall.exe --uninstall [--silent]
 
 #include <windows.h>
@@ -497,7 +498,7 @@ void waitFor(DWORD process) {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
-    bool silent = false, uninstall = false;
+    bool silent = false, uninstall = false, relaunch = false;
     DWORD after = 0;
     int count = 0;
     if (wchar_t** words = CommandLineToArgvW(GetCommandLineW(), &count)) {
@@ -505,6 +506,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             const std::wstring word = words[i];
             silent |= word == L"--silent";
             uninstall |= word == L"--uninstall";
+            relaunch |= word == L"--relaunch";
             if (word == L"--after" && i + 1 < count) after = std::wcstoul(words[++i], nullptr, 10);
         }
         LocalFree(words);
@@ -520,8 +522,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         const install::Progress quiet = [](float, const wchar_t*) {};
         const bool newer = setup.installed.found &&
                            install::compare(setup.installed.version, install::version()) > 0;
-        if (newer && !uninstall) return 0;  // Kept as it is.
-        return (uninstall ? install::remove(quiet) : install::run(setup.choices, quiet)).empty() ? 0 : 1;
+        std::wstring failed;  // A newer version is kept as it is.
+        if (uninstall || !newer)
+            failed = uninstall ? install::remove(quiet) : install::run(setup.choices, quiet);
+        // After a failure the old version is still there, and was closed for this.
+        if (relaunch && !uninstall)
+            ShellExecuteW(nullptr, L"open", install::launchPath(setup.choices.folder).c_str(), nullptr,
+                          setup.choices.folder.c_str(), SW_SHOWNORMAL);
+        return failed.empty() ? 0 : 1;
     }
     setup.running = setup.installed.found && install::appRunning(setup.choices.folder);
     if (uninstall) setup.screen = Screen::Remove;
