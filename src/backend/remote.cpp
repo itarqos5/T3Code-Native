@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -26,6 +27,7 @@ struct Reply {
     std::vector<Value> events;
     std::string thread;  // source + id, once it is known.
     std::string project;
+    std::set<std::string> asking;  // Tools waiting to be allowed, by request.
     bool done = false;
     ULONGLONG ended = 0;
 };
@@ -59,6 +61,7 @@ Response library_() {
         if (reply->done) continue;
         Value one = Value::object();
         one.set("run", run).set("thread", reply->thread).set("project", reply->project);
+        one.set("asking", !reply->asking.empty());
         running.add(std::move(one));
     }
     out.set("running", std::move(running));
@@ -135,6 +138,7 @@ Response send(const Value& input) {
             if (type == "session" && id.empty())
                 reply->thread = request["provider"].str() + event["id"].str();
             reply->events.push_back(event);
+            if (type == "ask") reply->asking.insert(event["id"].str());
             if (type == "done") reply->done = true, reply->ended = GetTickCount64();
             return true;
         });
@@ -177,7 +181,12 @@ Response handle(const std::string& target, const std::string& body) {
     if (target == "POST /peer/answer" || target == "POST /peer/stop") {
         {
             const std::lock_guard guard(lock);
-            if (!replies.contains(run)) return problem("That reply is gone.");
+            const auto found = replies.find(run);
+            if (found == replies.end()) return problem("That reply is gone.");
+            // Noted in the events, so a phone that reads them again knows it was answered.
+            if (target == "POST /peer/answer" && found->second->asking.erase(input["id"].str()))
+                found->second->events.push_back(
+                    Value::object().set("type", "answered").set("id", input["id"].str()));
         }
         if (target == "POST /peer/stop") agent::stop(run);
         else agent::answer(run, input["id"].str(), input["allow"].truth());
