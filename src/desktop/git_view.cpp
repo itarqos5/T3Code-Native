@@ -144,7 +144,52 @@ void counts(SkCanvas& canvas, int added, int removed, float right, float baselin
 
 }  // namespace
 
+// What one reply changed: the same rows, with nothing to stage or commit.
+void drawTurnDiff(View& view, const SkRect& area) {
+    SkCanvas& canvas = view.canvas;
+    const Model& model = view.model;
+    const float left = area.left(), right = area.right();
+    float y = area.top() + 48;
+    text(canvas, "Changes from one reply", left + 14, y + 20, font(13.5f, true), colors().text);
+    view.button(SkRect::MakeXYWH(right - 124, y, 112, 30), "All changes", Action::AllChanges, 0, false, true);
+    y += 44;
+    const SkRect clip = SkRect::MakeLTRB(left + 1, y, right, area.bottom() - 4);
+    if (model.turnFiles.empty()) {
+        centered(canvas, model.turnLoading ? "Reading changes\xE2\x80\xA6" : "Nothing to show",
+                 area.centerX(), y + 60, font(13), colors().muted);
+        return;
+    }
+    canvas.save();
+    canvas.clipRect(clip);
+    const float top = y;
+    y -= model.paneScroll;
+    for (size_t i = 0; i < model.turnFiles.size(); ++i) {
+        const GitFile& file = model.turnFiles[i];
+        const SkRect row = SkRect::MakeLTRB(left + 8, y, right - 8, y + 32);
+        if (row.bottom() > clip.top() && row.top() < clip.bottom()) {
+            const bool hot = view.hit(row, Action::GitOpenFile, static_cast<int>(i), true, &clip);
+            round(canvas, row, 8, hot ? view.hover(colors().raisedHover) : colors().card);
+            canvas.save();
+            if (!file.open) canvas.rotate(-90, row.left() + 14, row.centerY());
+            icon(canvas, kChevronDown, row.left() + 8, row.centerY() - 6, 12, colors().muted);
+            canvas.restore();
+            const SkColor mark = file.code == "A" ? colors().success
+                                 : file.code == "D" ? colors().error : colors().warning;
+            text(canvas, file.code, row.left() + 28, row.centerY() + 4.5f, font(12, true), mark);
+            const float countsWidth = textWidth("+" + std::to_string(file.added) + "-" + std::to_string(file.removed), monoFont(12)) + 24;
+            text(canvas, tail(file.path, font(13), row.width() - 46 - countsWidth), row.left() + 44,
+                 row.centerY() + 4.5f, font(13), colors().text);
+            counts(canvas, file.added, file.removed, row.right() - 10, row.centerY() + 4.5f);
+        }
+        y += 36;
+        if (file.open && !file.diff.empty()) y += lines(view, file, left + 8, right - 8, y, clip) + 8;
+    }
+    view.frame.paneMax = std::max(0.0f, y + model.paneScroll - top - clip.height());
+    canvas.restore();
+}
+
 void drawDiff(View& view, const SkRect& area) {
+    if (view.model.turnAt) return drawTurnDiff(view, area);
     SkCanvas& canvas = view.canvas;
     const Model& model = view.model;
     const Git& git = model.git;

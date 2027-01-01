@@ -29,7 +29,8 @@ constexpr UINT_PTR kTerminalTimer = 8;
 constexpr UINT_PTR kConnectTimer = 7;  // Watches T3 Connect while it is on.
 
 enum class Kind { Accounts, Sources, Library, Imported, Messages, Models, Diagnostics, Event, Ended,
-                  Heard, Silent, Changes, Git, GitDone, Hub, HubDone, Usage, UsageLimits, Live, LiveMessages, Typed, Terminal, Earlier, Connect, Asked, Subagents };
+                  Heard, Silent, Changes, Git, GitDone, Hub, HubDone, Usage, UsageLimits, Live, LiveMessages, Typed, Terminal, Earlier, Connect, Asked, Subagents,
+                  Turns, TurnDiff, Rewound, Complete, Ignore };
 
 struct Reply {
     Kind kind;
@@ -62,6 +63,7 @@ struct Dictation {
 struct State {
     bool askingLive = false;
     bool askingAgents = false;
+    std::string rewinding;  // The message of the reply being taken back.
     bool agentsStale = false;  // Ask again now: the chat was just opened.
     bool askingConnect = false;
     bool sawConnect = false;    // Asked at least once, to learn whether it is on.
@@ -148,7 +150,21 @@ void onReply(HWND window, const Reply& reply);
 void onLoginTimer(HWND window);
 void onRunTimer(HWND window);
 void keepSettings();  // Writes settings.json.
-void warmVoice();  // Gets dictation ready before the mic is clicked.
+void warmVoice();
+
+// turns_panel.cpp
+void reopenThread(HWND window);  // Reads the open conversation again.
+void onAsk(HWND window, const json::Value& event);
+void clearAsks();
+void fetchTurns(HWND window);
+void onTurns(const Reply& reply);
+void onTurnDiff(const Reply& reply);
+void onRewound(HWND window, const Reply& reply);
+void onComplete(HWND window, const Reply& reply);
+void updateSuggestions(HWND window);
+bool suggestionKey(HWND window, WPARAM key);  // True when the menu took it.
+std::string asSent(const std::string& prompt);
+bool turnAction(HWND window, ui::Action action, int arg);  // Gets dictation ready before the mic is clicked.
 void onLiveTimer(HWND window);
 void onScreenTimer(HWND window);
 void onConnectTimer(HWND window);

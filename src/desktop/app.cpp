@@ -530,6 +530,9 @@ void openThread(HWND window, int index) {
     model.messages.clear();
     model.subagents.clear();
     state.agentsStale = true;
+    model.turns.clear();
+    model.turnAt = model.confirmRewind = 0;
+    model.notice.clear();
     ++model.messagesVersion;
     model.openWork.clear();
     model.selectFrom = model.selectTo = {};
@@ -545,6 +548,7 @@ void openThread(HWND window, int index) {
         return;
     }
     if (standIn(thread)) return;
+    fetchTurns(window);
     model.messagesLoading = true;
     if (const ui::Live* live = ui::liveOf(model, thread))
         state.liveOpen = live->id, state.liveRead = live->written;
@@ -630,6 +634,7 @@ void addToRun(const std::string& type, const std::string& text) {
 void finishRun(HWND window) {
     if (!state.run.active) return;
     state.run.active = false;
+    clearAsks();
     // After a failure or a stop, what was waiting is left for the person to send.
     const bool failed = state.run.stopped || (!state.run.conversation.empty() &&
                                               state.run.conversation.back().role == ui::Role::Error);
@@ -651,6 +656,7 @@ void finishRun(HWND window) {
     }
     if (state.model.sound) MessageBeep(MB_OK);
     if (created) fetch(window, Kind::Library, L"GET", L"/library");  // New order and title.
+    fetchTurns(window);
     flushQueue(window);
 }
 
@@ -683,6 +689,8 @@ void onEvent(HWND window, const Reply& reply) {
         if (viewing) updateBranch();
     } else if (type == "done") {
         finishRun(window);
+    } else if (type == "ask") {
+        onAsk(window, event);
     } else if (type == "tool_done") {
         std::erase_if(state.run.pending, [&](const ui::Pending& p) { return p.id == text; });
     } else {
@@ -923,6 +931,8 @@ void act(HWND window, Action action, int arg) {
     if (action != Action::RemoveProject) model.pendingRemove = -1;
     const bool knownProject = arg >= 0 && arg < static_cast<int>(model.projects.size());
 
+    if (turnAction(window, action, arg)) return;
+    if (action == Action::ToggleDiff || action == Action::ClosePane) model.turnAt = 0;
     switch (action) {
         case Action::None: break;
         case Action::SignIn: signIn(window, arg); break;
@@ -1501,7 +1511,7 @@ void flushQueue(HWND window) {
 
 void sendMessage(HWND window) {
     ui::Model& model = state.model;
-    std::string prompt = editor::text();
+    std::string prompt = asSent(editor::text());
     const size_t first = prompt.find_first_not_of(" \n\t");
     const bool files = !model.attachments.empty();
     if (first == std::string::npos && !files) return;
@@ -1537,6 +1547,12 @@ void sendMessage(HWND window) {
         return;
     }
     if (deliver(window, open, prompt, model.attachments, {})) clearDraft();
+}
+
+void reopenThread(HWND window) {
+    changesFor.clear();  // The files changed under us.
+    openThread(window, state.model.thread);
+    requestChanges(window);
 }
 
 void run(HWND window, ui::Action action, int arg) {
@@ -1688,6 +1704,11 @@ void onReply(HWND window, const Reply& reply) {
             if (ok && model.thread >= 0 && reply.tag == keyOf(model.threads[model.thread]))
                 setMessages(answer);
             break;
+        case Kind::Ignore: break;
+        case Kind::Turns: onTurns(reply); break;
+        case Kind::TurnDiff: onTurnDiff(reply); break;
+        case Kind::Rewound: onRewound(window, reply); break;
+        case Kind::Complete: onComplete(window, reply); break;
         case Kind::Subagents: {
             state.askingAgents = false;
             if (!ok || model.thread < 0 || reply.tag != keyOf(model.threads[model.thread])) break;
@@ -1841,6 +1862,7 @@ void onRunTimer(HWND window) {
 void onDraftChanged(HWND window) {
     state.model.draft = editor::text();
     state.model.draftLines = editor::lines();
+    updateSuggestions(window);
     redraw(window);
 }
 

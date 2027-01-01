@@ -927,6 +927,48 @@ std::string selectedText(const Model& model) {
     return out;
 }
 
+// Which of the reply checkpoints belongs under which message: the first one you sent once it
+// was taken. Both lists are in time order.
+std::vector<std::pair<int, int>> checkpointRows(const Model& model) {
+    std::vector<std::pair<int, int>> rows;  // Message and checkpoint.
+    size_t turn = 0;
+    for (int i = 0; i < static_cast<int>(model.messages.size()) && turn < model.turns.size(); ++i) {
+        const Message& message = model.messages[i];
+        if (message.role != Role::User || !message.at) continue;
+        while (turn < model.turns.size() && model.turns[turn].at + 120000 < message.at) ++turn;
+        if (turn < model.turns.size() && message.at >= model.turns[turn].at - 10000)
+            rows.emplace_back(i, static_cast<int>(turn++));
+    }
+    return rows;
+}
+
+// Under a message: what its reply changed, and the way back to before it.
+void checkpointRow(View& view, int turn, float right, float y, const SkRect& clip) {
+    SkCanvas& canvas = view.canvas;
+    const Checkpoint& point = view.model.turns[turn];
+    const bool sure = view.model.confirmRewind == point.at;
+    const SkFont f = font(12.5f);
+    const std::string back = sure ? point.cut ? "Rewind files and chat? Click again"
+                                              : "Restore files? Click again"
+                                  : point.cut ? "Rewind to here" : "Restore files";
+    const SkRect rewind = SkRect::MakeXYWH(right - textWidth(back, f) - 16, y, textWidth(back, f) + 16, 24);
+    if (view.hit(rewind, Action::Rewind, turn, true, &clip))
+        round(canvas, rewind, 7, view.hover(colors().raised));
+    text(canvas, back, rewind.left() + 8, y + 16.5f, f, sure ? colors().warning : colors().muted);
+    if (!point.files) return;
+    const std::string what = std::to_string(point.files) + (point.files == 1 ? " file" : " files") + " changed";
+    const std::string added = "+" + std::to_string(point.added), removed = "-" + std::to_string(point.removed);
+    const float wide = textWidth(what, f) + textWidth(added, f) + textWidth(removed, f) + 34;
+    const SkRect files = SkRect::MakeXYWH(rewind.left() - wide - 8, y, wide, 24);
+    if (view.hit(files, Action::ViewTurn, turn, true, &clip))
+        round(canvas, files, 7, view.hover(colors().raised));
+    float at = files.left() + 8;
+    text(canvas, what, at, y + 16.5f, f, colors().muted);
+    at += textWidth(what, f) + 10;
+    text(canvas, added, at, y + 16.5f, f, colors().success);
+    text(canvas, removed, at + textWidth(added, f) + 8, y + 16.5f, f, colors().error);
+}
+
 float drawChat(View& view, float x, float top, float bottom, float width, float barRight) {
     static float laidOutAt = 0;
     static float laidOutSize = 0;
@@ -944,6 +986,7 @@ float drawChat(View& view, float x, float top, float bottom, float width, float 
     const float groupHeight = lineHeight() + 8;
     const std::vector<Item> items = itemsOf(model);
     float height = 32;  // Room above the first row and below the last.
+    const std::vector<std::pair<int, int>> points = checkpointRows(view.model);
     for (const Item& item : items) {
         if (item.work) {
             height += kWorkHeight;
@@ -1043,8 +1086,13 @@ float drawChat(View& view, float x, float top, float bottom, float width, float 
         }
         const Layout& layout = layouts[item.message];
         at += item.space;
-        if (at + layout.height >= top && at <= bottom)
+        if (at + layout.height >= top && at <= bottom) {
             drawLayout(view, layout, item.message, x, at, clip);
+            const auto point = std::lower_bound(points.begin(), points.end(),
+                                                std::pair<int, int>{item.message, 0});
+            if (point != points.end() && point->first == item.message)
+                checkpointRow(view, point->second, x + width, at + layout.height - 32, clip);
+        }
         at += layout.height;
     }
     if (shownWaits) {

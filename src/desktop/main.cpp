@@ -922,7 +922,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     editor::create(window, {[window] { onDraftChanged(window); }, [window] { sendMessage(window); },
                             [window] { return pasteFiles(window); },
                             [window] { onEscape(window); },
-                            [window](WPARAM key) { return onShortcut(window, key); }});
+                            [window](WPARAM key) { return onShortcut(window, key); },
+                            [window](WPARAM key) { return suggestionKey(window, key); },
+                            [window] {
+                                updateSuggestions(window);
+                                redraw(window);
+                            }});
     loadSettings();
     editor::setSendWithControl(state.model.sendKey == 1);
     applyTheme(window);

@@ -90,6 +90,30 @@ struct Subagent {
     std::vector<std::string> recent;  // Its latest steps.
 };
 
+// The snapshot taken around one reply of the open thread.
+struct Checkpoint {
+    long long at = 0;  // When the reply started.
+    int files = 0, added = 0, removed = 0;
+    bool cut = false;  // Rewinding takes the conversation back too.
+};
+
+// A tool Claude waits to be allowed to use.
+struct Ask {
+    std::string id, tool, detail;
+};
+
+// A skill or command of an agent.
+struct Command {
+    std::string name, about;
+    bool skill = false;
+};
+
+// A row of the @, $ or / menu.
+struct Suggestion {
+    std::string label, about, insert;
+    int app = -1;  // One of the app's own commands.
+};
+
 // A message waiting for the agent to finish.
 struct Queued {
     int number = 0;
@@ -295,6 +319,18 @@ struct Model {
     bool dragging = false;      // The chat's scroll bar is held.
     bool resizing = false;      // The sidebar's edge is held.
     std::vector<Live> live;
+    std::vector<Checkpoint> turns;
+    long long confirmRewind = 0;  // "Rewind" was pressed once on this reply.
+    long long turnAt = 0;         // The Diff pane shows only this reply's changes.
+    std::vector<GitFile> turnFiles;
+    bool turnLoading = false;
+    std::vector<Ask> asks;
+    std::string askingKey;  // The thread whose reply is waiting.
+    std::vector<Suggestion> suggestions;
+    int suggestion = 0;
+    char suggesting = 0;  // '@', '$' or '/' while that menu is open.
+    bool suggestionsLoading = false;
+    std::string notice;  // Said where errors are, without the alarm.
     std::vector<Subagent> subagents;
     std::string openAgent;  // The one opened in the Agents pane, by its call.
     Caret selectFrom, selectTo;  // Text selected in the chat.
@@ -384,6 +420,7 @@ enum class Action {
     ToggleTerminal, TerminalRestart, TerminalClose,
     OpenPulls, OpenIssues, HubState, HubRefresh, HubOpen, HubCheckout,
     OpenUsage, UsageTab, UsageRange, UsageRefresh, UsageClose, UsageSwitch, UsageAllow,
+    ViewTurn, Rewind, AllChanges, AskAllow, AskAlways, AskDeny, PickSuggestion,
     ToggleAgents, PickAgent, FocusField, ToggleDiff, ClosePane, GitRefresh, GitOpenFile, GitStage, GitCommit, GitPull, GitPush,
 };
 

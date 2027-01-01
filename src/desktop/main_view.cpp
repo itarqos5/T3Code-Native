@@ -93,7 +93,12 @@ void sidebarList(View& view, const SkRect& clip) {
             text(canvas, fit(project, font(12), width - 110), 40, y + 21.5f, font(12),
                  colors().muted);
             bool asking = false;
-            if (const Live* session = liveOf(model, thread)) {  // Running right now.
+            if (!model.asks.empty() && model.askingKey == thread.source + thread.id) {
+                asking = true;
+                const float mark = right - textWidth("Approval", font(12, true));
+                textRight(canvas, "Approval", right, y + 21.5f, font(12, true), colors().warning);
+                icon(canvas, kShield, mark - 19, y + 10, 14, colors().warning);
+            } else if (const Live* session = liveOf(model, thread)) {  // Running right now.
                 asking = session->status == "waiting";
                 const bool busy = session->status == "busy";
                 const SkColor tone = asking ? colors().warning : busy ? colors().accent : colors().success;
@@ -640,9 +645,10 @@ void drawMain(View& view, float width, float height) {
     const float x = left + (chatArea - column) / 2;
     view.frame.content = SkRect::MakeLTRB(left, kHeaderHeight, width, height);
     if (showPanel) panel(view, width - (kPanelWidth + 12) * motion.panel, kHeaderHeight + 12);
-    if (!model.error.empty())
-        centered(canvas, model.error, left + chatArea / 2, kHeaderHeight + 4, font(13),
-                 colors().error);
+    const std::string& said = model.error.empty() ? model.notice : model.error;
+    if (!said.empty())
+        centered(canvas, said, left + chatArea / 2, kHeaderHeight + 4, font(13),
+                 model.error.empty() ? colors().muted : colors().error);
 
     if (model.newThread && hasProject) {  // T3's "What should we build?" screen.
         const std::string& project = model.projects[shownProject(model)].name;
@@ -660,6 +666,7 @@ void drawMain(View& view, float width, float height) {
         text(canvas, "?", at + textWidth(name, font(30, true)), baseline, font(30), colors().text);
         composer(view, x, top, column);
         composerFooter(view, x, top + composerHeight(model) + 6, column);
+        if (model.editorShown) suggestionMenu(view, x, top, column);
         return;
     }
     if (model.projects.empty()) {
@@ -674,7 +681,9 @@ void drawMain(View& view, float width, float height) {
                                           : "Send a message to start the conversation.");
     else {
         const float shown = easeOut(motion.chat);
-        const float bottom = composerTop - 10 - queuedMessages(view, x, composerTop, column);
+        const float queue = queuedMessages(view, x, composerTop, column);
+        const float ask = askCard(view, x, composerTop - queue, column);
+        const float bottom = composerTop - 10 - queue - ask;
         view.frame.contentMax = drawChat(view, x, kHeaderHeight + 12 + (1 - shown) * 10,
                                          bottom, column, left + chatArea + (showPanel ? (kPanelWidth + 24) * motion.panel : 0));
         if (shown < 1)  // Fade in from the background.
@@ -682,6 +691,7 @@ void drawMain(View& view, float width, float height) {
                             fill(faded(colors().background, 1 - shown)));
     }
     composer(view, x, composerTop, column);
+    if (model.editorShown) suggestionMenu(view, x, composerTop, column);
 }
 
 }  // namespace ui

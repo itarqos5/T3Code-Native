@@ -108,7 +108,12 @@ bool gitAction(HWND window, ui::Action action, int arg) {
         case ui::Action::ClosePane: model.pane = ui::Pane::None; break;
         case ui::Action::GitRefresh: refreshGit(window); break;
         case ui::Action::GitOpenFile:
-            if (known) git.files[arg].open = !git.files[arg].open;
+            if (model.turnAt) {
+                if (arg >= 0 && arg < static_cast<int>(model.turnFiles.size()))
+                    model.turnFiles[arg].open = !model.turnFiles[arg].open;
+            } else if (known) {
+                git.files[arg].open = !git.files[arg].open;
+            }
             break;
         case ui::Action::GitStage:
             if (known) {
