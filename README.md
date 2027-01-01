@@ -7,7 +7,7 @@
 **Claude Code, Codex, OpenCode and Antigravity in a native Windows app.**<br>
 C++ and Skia. No Electron, no Node.js inside.
 
-[Website](https://t3native.vercel.app) · [Build it](#build-and-run) · [T3 Connect](#t3-connect-in-progress) · [How it fits together](#how-it-fits-together)
+[Download](https://github.com/itarqos5/T3Code-Native/releases) · [Website](https://t3native.vercel.app) · [Build it](#build-and-run) · [T3 Connect](#t3-connect-in-progress) · [How it fits together](#how-it-fits-together)
 
 <img src="docs/chat.png" width="900" alt="A list of chats beside a conversation with Claude Code about adding a dark mode">
 
@@ -105,6 +105,8 @@ The first build downloads a prebuilt Skia into `third_party/skia` and checks its
 
 ## Installing and releasing
 
+Downloads are on the [releases page](https://github.com/itarqos5/T3Code-Native/releases). To publish one, commit `VERSION`, then push a tag named after it (`git tag v1.0.0-nightly-0.4; git push origin v1.0.0-nightly-0.4`); [release.yml](.github/workflows/release.yml) builds it and attaches the setup. Every push to `main` is built by [build.yml](.github/workflows/build.yml).
+
 `T3Setup-<version>.exe` installs for the current user, without admin rights, into `%LOCALAPPDATA%\Programs\T3 Code Native`, and adds it to Windows' list of apps. Running a newer setup updates it in place: the app is closed, files are swapped with a rollback if anything fails, and settings and chats are kept. The setup is not code-signed, so Windows SmartScreen may warn about it.
 
 Every `.\build.ps1` is a new nightly: `VERSION` goes from `1.0.0-nightly-0.1` to `0.2`, and after `0.9` to `1.0`. Test builds (`-Out`, `-Config Debug`) keep the number. The `1.0.0` in front only changes when you edit `VERSION`.
@@ -173,4 +175,4 @@ Two environment variables help while developing: `T3N_DATA_DIR` moves the data f
 
 ## Credits
 
-The design follows [T3 Code](https://github.com/pingdotgg/t3code). The interface font is [Inter](https://rsms.me/inter/), under the [SIL Open Font License](src/desktop/Inter-OFL.txt). T3 Connect uses [Tailscale](https://github.com/tailscale/tailscale)'s `tsnet` (BSD 3-Clause). Rendering is by [Skia](https://skia.org/), using [Aseprite's prebuilt binaries](https://github.com/aseprite/skia).
+This is an unofficial fan project, not affiliated with or endorsed by T3 Tools. The design follows [T3 Code](https://github.com/pingdotgg/t3code). The interface font is [Inter](https://rsms.me/inter/), under the [SIL Open Font License](src/desktop/Inter-OFL.txt). T3 Connect uses [Tailscale](https://github.com/tailscale/tailscale)'s `tsnet` (BSD 3-Clause). Rendering is by [Skia](https://skia.org/), using [Aseprite's prebuilt binaries](https://github.com/aseprite/skia).
