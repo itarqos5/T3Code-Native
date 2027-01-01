@@ -4,9 +4,11 @@
 #include <cstring>
 #include <vector>
 #include <filesystem>
+#include <map>
 #include <mutex>
 #include <set>
 
+#include "checkpoint.h"
 #include "library.h"
 #include "process.h"
 
@@ -17,6 +19,35 @@ using json::Value;
 
 std::mutex lock;
 std::set<std::string> stopped;  // Runs the user asked to stop.
+std::map<std::string, std::vector<std::pair<std::string, bool>>> answers;  // By run: request, allowed.
+
+std::vector<std::pair<std::string, bool>> answersFor(const std::string& run) {
+    const std::lock_guard guard(lock);
+    const auto found = answers.find(run);
+    if (found == answers.end()) return {};
+    auto out = std::move(found->second);
+    answers.erase(found);
+    return out;
+}
+
+bool write(HANDLE pipe, const std::string& text) {
+    DWORD written = 0;
+    return pipe && WriteFile(pipe, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+}
+
+// Tells Claude Code whether it may use a tool it asked about.
+std::string permission(const std::string& request, bool allow, const Value& input,
+                       const std::string& why) {
+    Value answer = Value::object();
+    answer.set("behavior", allow ? "allow" : "deny");
+    if (allow) answer.set("updatedInput", input);
+    else answer.set("message", why);
+    Value response = Value::object();
+    response.set("subtype", "success").set("request_id", request).set("response", std::move(answer));
+    Value line = Value::object();
+    line.set("type", "control_response").set("response", std::move(response));
+    return json::dump(line) + "\n";
+}
 
 bool stopRequested(const std::string& run) {
     const std::lock_guard guard(lock);
@@ -116,8 +147,9 @@ std::wstring arguments(int tool, const Value& request, const std::string& prompt
     std::string line;
     if (tool == kClaude) {
         const char* modes[] = {"default", "acceptEdits", "bypassPermissions"};
-        line = "-p --output-format stream-json --verbose --include-partial-messages"
-               " --permission-mode ";
+        // Messages go in as JSON too, so that it can ask before using a tool and be answered.
+        line = "-p --input-format stream-json --output-format stream-json --verbose"
+               " --include-partial-messages --permission-prompt-tool stdio --permission-mode ";
         line += modes[access];
         if (!model.empty()) line += " --model " + model;
         if (!effort.empty()) line += " --effort " + effort;
@@ -314,6 +346,11 @@ void stop(const std::string& run) {
     stopped.insert(run);
 }
 
+void answer(const std::string& run, const std::string& request, bool allow) {
+    const std::lock_guard guard(lock);
+    answers[run].emplace_back(request, allow);
+}
+
 void send(const Value& request, const std::function<bool(const Value&)>& emit) {
     const int tool = toolOf(request["provider"].str());
     const std::string& run = request["run"].str();
@@ -339,14 +376,27 @@ void send(const Value& request, const std::function<bool(const Value&)>& emit) {
         input = library::context(from, request["thread"]["id"].str()) + prompt;
     if (tool == kAntigravity && input.size() > 24000) input = prompt;  // Too long for its argument.
 
+    // What the folder holds now, to show what this reply changes and to go back to.
+    const checkpoint::Turn turn = checkpoint::begin(project, kToolIds[tool], request["session"].str());
     auto child =
         process::start(program, arguments(tool, request, input), true, process::widen(project));
     if (!child) return translator.error("Couldn't start the command line tool.");
     if (tool == kAntigravity) input.clear();
-    DWORD written = 0;
-    WriteFile(child->input, input.data(), static_cast<DWORD>(input.size()), &written, nullptr);
-    CloseHandle(child->input);  // Tells the tool the message is complete.
-    child->input = nullptr;
+    const bool talks = tool == kClaude;  // Stays open for questions until the reply is done.
+    if (talks) {
+        Value message = Value::object();
+        message.set("role", "user").set("content", input);
+        Value first = Value::object();
+        first.set("type", "user").set("message", std::move(message));
+        input = json::dump(first) + "\n";
+    }
+    write(child->input, input);
+    const auto finishInput = [&] {  // Tells the tool nothing more is coming.
+        if (child->input) CloseHandle(child->input);
+        child->input = nullptr;
+    };
+    if (!talks) finishInput();
+    std::map<std::string, Value> asked;  // Waiting for the user: request id and the tool's input.
 
     std::string pending;
     std::string noise;  // Lines that aren't events; they explain a failure.
@@ -374,6 +424,29 @@ void send(const Value& request, const std::function<bool(const Value&)>& emit) {
                 if (noise.size() < 600) noise += text + "\n";
                 continue;
             }
+            const std::string& type = line["type"].str();
+            if (talks && type == "control_request") {
+                const Value& ask = line["request"];
+                const std::string& id = line["request_id"].str();
+                const std::string& name = ask["tool_name"].str();
+                if (ask["subtype"].str() != "can_use_tool" || name == "AskUserQuestion") {
+                    write(child->input, permission(id, false, {},
+                                                   "Put the question in your reply and wait for the answer."));
+                    continue;
+                }
+                asked[id] = ask["input"];
+                std::string detail;
+                for (const char* key : {"command", "file_path", "url", "pattern", "path", "description"})
+                    if (detail.empty()) detail = ask["input"][key].str();
+                if (detail.empty()) detail = json::dump(ask["input"]);
+                if (detail.size() > 4000) detail.resize(4000);
+                Value out = event("ask");
+                out.set("id", id).set("tool", name).set("detail", detail);
+                out.set("about", ask["input"]["description"].str());
+                translator.out(out);
+                continue;
+            }
+            if (talks && type == "result") finishInput();
             translator.line(line);
             if (!announced && !translator.session.empty()) {
                 announced = true;
@@ -385,6 +458,12 @@ void send(const Value& request, const std::function<bool(const Value&)>& emit) {
             }
         }
         if (exited) break;
+        for (const auto& [id, allow] : answersFor(run)) {
+            const auto found = asked.find(id);
+            if (found == asked.end()) continue;
+            write(child->input, permission(id, allow, found->second, "The user declined this."));
+            asked.erase(found);
+        }
         if (stopRequested(run)) {
             cancelled = true;
             break;
@@ -396,9 +475,12 @@ void send(const Value& request, const std::function<bool(const Value&)>& emit) {
     child->close();  // Kills the whole process tree if it is still running.
     if (!cancelled && code != 0 && !translator.failed)
         translator.error(noise.empty() ? "The tool stopped with an error." : noise);
-    if (announced)
+    if (announced) {
         library::remember(keptSource, keptId.empty() ? translator.session : keptId, prompt, project,
                           kToolIds[tool], translator.session);
+        checkpoint::end(turn, keptSource, keptId.empty() ? translator.session : keptId,
+                        translator.session);
+    }
     translator.out(event("done"));
 }
 

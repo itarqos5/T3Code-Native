@@ -16,5 +16,7 @@ namespace agent {
 void send(const json::Value& request, const std::function<bool(const json::Value&)>& emit);
 
 void stop(const std::string& run);
+// The user's answer to an "ask" event of that run.
+void answer(const std::string& run, const std::string& request, bool allow);
 
 }  // namespace agent

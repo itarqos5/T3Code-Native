@@ -9,6 +9,8 @@
 
 #include "agent.h"
 #include "backend.h"
+#include "checkpoint.h"
+#include "complete.h"
 #include "json.h"
 #include "git.h"
 #include "github.h"
@@ -71,10 +73,22 @@ bool routeLibrary(SOCKET client, const std::string& line, const std::string& bod
     if (line == "POST /changes HTTP/1.1") return reply(library::changes(input["path"].str()));
     if (line == "POST /git/status HTTP/1.1") return reply(git::status(input["path"].str()));
     if (line == "POST /git/do HTTP/1.1") return reply(git::apply(input));
+    if (line == "POST /turns HTTP/1.1")
+        return reply(checkpoint::list(input["source"].str(), input["id"].str()));
+    if (line == "POST /turns/diff HTTP/1.1")
+        return reply(checkpoint::diff(input["source"].str(), input["id"].str(), input["at"].integer()));
+    if (line == "POST /turns/rewind HTTP/1.1")
+        return reply(checkpoint::rewind(input["source"].str(), input["id"].str(), input["at"].integer()));
     if (line == "POST /github/list HTTP/1.1") return reply(github::list(input));
     if (line == "POST /usage HTTP/1.1") return reply(usage::report(input["providers"]));
     if (line == "POST /usage/limits HTTP/1.1") return reply(usage::limits(input["providers"]));
     if (line == "POST /github/checkout HTTP/1.1") return reply(github::checkout(input));
+    if (line == "POST /complete HTTP/1.1")
+        return reply(complete::list(input["path"].str(), input["provider"].str()));
+    if (line == "POST /answer HTTP/1.1") {
+        agent::answer(input["run"].str(), input["id"].str(), input["allow"].truth());
+        return reply(json::Value::object());
+    }
     if (line == "POST /stop HTTP/1.1") {
         agent::stop(input["run"].str());
         return reply(json::Value::object());
