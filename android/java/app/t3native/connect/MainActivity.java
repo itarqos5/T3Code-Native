@@ -2,9 +2,13 @@ package app.t3native.connect;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.ImageDecoder;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -14,6 +18,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputType;
+import android.util.Base64;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
@@ -22,6 +27,7 @@ import android.view.WindowInsets;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -32,6 +38,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -86,6 +93,19 @@ public class MainActivity extends Activity {
     // A new chat being written.
     private String newProject = "", newAgent = "claude";
 
+    /** A picture going with the next message; path is set once the PC has it. */
+    private static final class Photo {
+        Bitmap thumb;
+        String path;
+    }
+
+    private static final int PICK = 7, MOST_PHOTOS = 6;
+    private final List<Photo> photos = new ArrayList<>();
+    private LinearLayout strip, suggest;
+    private JSONObject options = new JSONObject();    // The models each agent offers.
+    private JSONObject completions;                   // The files and commands of one project.
+    private String completionsFor = "";
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -111,6 +131,56 @@ public class MainActivity extends Activity {
         pc = saved.getString("pc", null);
         pcName = saved.getString("pcName", "");
         if (pc != null) openChats(); else show(Screen.SIGN_IN);
+        openAsked(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        openAsked(intent);
+    }
+
+    /** A notification was tapped: to its chat. */
+    private void openAsked(Intent intent) {
+        String id = intent.getStringExtra("id"), from = intent.getStringExtra("source");
+        if (pc == null || id == null || id.isEmpty() || from == null) return;
+        intent.removeExtra("id");
+        if (screen == Screen.CHAT && id.equals(chatId)) return;
+        if (library.length() == 0) {
+            JSONObject kept = store.read("library_" + pc);
+            if (kept != null) library = kept;
+        }
+        JSONArray sessions = library.optJSONArray("sessions");
+        for (int i = 0; sessions != null && i < sessions.length(); i++) {
+            JSONObject one = sessions.optJSONObject(i);
+            if (!one.optString("id").equals(id)) continue;
+            String cwd = one.optString("cwd");
+            openChat("claude", id, one.optString("name").isEmpty() ? folder(cwd) : one.optString("name"),
+                    cwd, true);
+            return;
+        }
+        JSONArray threads = library.optJSONArray("threads");
+        for (int i = 0; threads != null && i < threads.length(); i++) {
+            JSONObject one = threads.optJSONObject(i);
+            if (!one.optString("id").equals(id) || !one.optString("source").equals(from)) continue;
+            openChat(from, id, one.optString("title"), one.optString("project"), false);
+            return;
+        }
+        openChat(from, id, "Chat", "", false);
+    }
+
+    private boolean notifying() {
+        return saved.getBoolean("notify", true);
+    }
+
+    private void watchForReplies() {
+        if (pc == null || saved.getString("pc", null) == null || !notifying()) return;
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                != PackageManager.PERMISSION_GRANTED && !saved.getBoolean("asked", false)) {
+            saved.edit().putBoolean("asked", true).apply();
+            requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
+        }
+        WatchService.start(this);
     }
 
     // A debug build can be pointed at a stand-in instead of Tailscale, for testing.
@@ -126,12 +196,15 @@ public class MainActivity extends Activity {
         super.onResume();
         visible = true;
         if (Peer.direct == null) Tailnet.start(this);
+        watchForReplies();
+        if (screen == Screen.CHAT) WatchService.looking = source + chatId;
         again(0);
     }
 
     @Override
     protected void onPause() {
         visible = false;
+        WatchService.looking = "";
         handler.removeCallbacksAndMessages(TICK);
         super.onPause();
     }
@@ -208,6 +281,7 @@ public class MainActivity extends Activity {
                 if (out && to.equals(saved.getString("pc", null))) {
                     // Removed on the PC: nothing of its chats stays here.
                     saved.edit().remove("pc").remove("pcName").apply();
+                    WatchService.stop(this);
                     store.clear();
                     library = new JSONObject();
                     toast(result.optString("error"));
@@ -257,6 +331,9 @@ public class MainActivity extends Activity {
     private void show(Screen next) {
         if (input != null) draft = input.getText().toString();
         screen = next;
+        WatchService.looking = next == Screen.CHAT ? source + chatId : "";
+        strip = null;
+        suggest = null;
         visit++;
         asking = false;
         shown = "";
@@ -425,6 +502,7 @@ public class MainActivity extends Activity {
                 .setMessage("This phone leaves your Tailscale account.")
                 .setPositiveButton("Sign out", (d, w) -> {
                     saved.edit().clear().apply();
+                    WatchService.stop(this);
                     store.clear();
                     library = new JSONObject();
                     pc = null;
@@ -455,6 +533,7 @@ public class MainActivity extends Activity {
             String status = reply.optString("status");
             if (status.equals("allowed")) {
                 saved.edit().putString("pc", pc).putString("pcName", pcName).apply();
+                watchForReplies();
                 openChats();
             } else if (status.equals("denied")) {
                 message("The PC said no", "Go back and try again in a minute.");
@@ -481,6 +560,16 @@ public class MainActivity extends Activity {
         }
         LinearLayout all = ui.column();
         LinearLayout bar = header(pcName, "Connecting\u2026", true);
+        ImageView bell = ui.iconButton(Icon.Kind.BELL, notifying() ? Ui.ACCENT : Ui.DIM, 0, 42,
+                "Notifications", null);
+        bell.setOnClickListener(v -> {
+            boolean on = !notifying();
+            saved.edit().putBoolean("notify", on).apply();
+            bell.setImageDrawable(new Icon(Icon.Kind.BELL, on ? Ui.ACCENT : Ui.DIM, ui.dp(22)));
+            if (on) watchForReplies(); else WatchService.stop(this);
+            toast(on ? "Notifications on" : "Notifications off");
+        });
+        bar.addView(bell);
         all.addView(bar);
 
         LinearLayout find = ui.row();
@@ -535,6 +624,18 @@ public class MainActivity extends Activity {
         corner.setMargins(0, 0, ui.dp(18), ui.dp(18));
         root.addView(add, corner);
         fillChats();
+        loadOptions();
+    }
+
+    private void loadOptions() {
+        JSONObject kept = store.read("options_" + pc);
+        if (kept != null) options = kept;
+        final String of = pc;
+        ask("GET", "/peer/options", null, reply -> {
+            if (!reply.has("models")) return;
+            options = reply;
+            store.write("options_" + of, reply);
+        }, null);
     }
 
     private void loadLibrary() {
@@ -697,6 +798,11 @@ public class MainActivity extends Activity {
         events.clear();
         asks.clear();
         opened.clear();
+        photos.clear();
+        if (options.length() == 0) {
+            JSONObject known = store.read("options_" + pc);
+            if (known != null) options = known;
+        }
         JSONObject going = runOf(from + id);
         run = going == null ? "" : going.optString("run");
         prompt = going == null ? "" : going.optString("prompt");
@@ -734,16 +840,21 @@ public class MainActivity extends Activity {
         below = ui.column();
         below.setPadding(ui.dp(10), 0, ui.dp(10), 0);
         all.addView(below);
+        suggest = ui.column();
+        suggest.setPadding(ui.dp(10), 0, ui.dp(10), 0);
+        all.addView(suggest);
 
         LinearLayout composer = ui.column();
         composer.setBackground(ui.box(Ui.CARD, Ui.BORDER, 24));
         composer.setPadding(ui.dp(14), ui.dp(4), ui.dp(8), ui.dp(8));
+        strip = ui.row();
+        composer.addView(scrolled(strip));
         input = field(inTerminal ? "Type into the terminal" : "Ask anything");
         input.setText(draft);
+        suggesting(input);
         composer.addView(input);
         LinearLayout under = ui.row();
-        if (!inTerminal) under.addView(accessChip(), new LinearLayout.LayoutParams(-2, -2));
-        under.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        under.addView(choices(agentOf(source), inTerminal), Ui.fill());
         action = ui.iconButton(Icon.Kind.SEND, Ui.TEXT, Ui.ACCENT, 40, "Send", v -> sendOrStop());
         under.addView(action);
         composer.addView(under, Ui.wide(ui.dp(2)));
@@ -752,7 +863,292 @@ public class MainActivity extends Activity {
         all.addView(composer, around);
         root.addView(all);
         draw();
+        drawPhotos();
         toEnd();
+    }
+
+    private HorizontalScrollView scrolled(View inside) {
+        HorizontalScrollView view = new HorizontalScrollView(this);
+        view.setHorizontalScrollBarEnabled(false);
+        view.addView(inside);
+        return view;
+    }
+
+    // ---- What goes with a message: pictures and choices ----
+
+    private static String agentOf(String from) {
+        return from.equals("codex") || from.equals("opencode") || from.equals("antigravity")
+                ? from : "claude";
+    }
+
+    private JSONArray modelsOf(String agent) {
+        JSONObject models = options.optJSONObject("models");
+        JSONArray list = models == null ? null : models.optJSONArray(agent);
+        return list == null ? new JSONArray() : list;
+    }
+
+    private String modelName(String agent) {
+        String id = saved.getString("model_" + agent, "");
+        JSONArray list = modelsOf(agent);
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject one = list.optJSONObject(i);
+            if (one.optString("id").equals(id)) return one.optString("name");
+        }
+        return "Default model";
+    }
+
+    private TextView chip(String words, boolean arrow) {
+        TextView chip = ui.line(words, 12.5f, Ui.MUTED, ui.medium);
+        chip.setBackground(ui.press(Ui.RAISED, 0, 14));
+        chip.setPadding(ui.dp(12), ui.dp(7), ui.dp(arrow ? 10 : 12), ui.dp(7));
+        if (arrow) {
+            Icon down = new Icon(Icon.Kind.CHEVRON, Ui.MUTED, ui.dp(14));
+            down.setBounds(0, 0, ui.dp(14), ui.dp(14));
+            chip.setCompoundDrawablePadding(ui.dp(4));
+            chip.setCompoundDrawables(null, null, down, null);
+        }
+        return chip;
+    }
+
+    private static final String[] EFFORTS = {"", "low", "medium", "high", "xhigh", "max"};
+    private static final String[] EFFORT_NAMES =
+            {"Default effort", "Low", "Medium", "High", "Extra high", "Max"};
+
+    /** The row under the message box. A terminal session is told by typing its commands. */
+    private View choices(String agent, boolean terminal) {
+        LinearLayout row = ui.row();
+        LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(-2, -2);
+        gap.rightMargin = ui.dp(6);
+        ImageView picture = ui.iconButton(Icon.Kind.PHOTO, Ui.MUTED, Ui.RAISED, 34, "Add photos",
+                v -> pickPhotos());
+        row.addView(picture, new LinearLayout.LayoutParams(ui.dp(34), ui.dp(34)));
+        ((LinearLayout.LayoutParams) picture.getLayoutParams()).rightMargin = ui.dp(6);
+
+        TextView model = chip(terminal ? "Model" : modelName(agent), true);
+        model.setOnClickListener(v -> {
+            JSONArray list = modelsOf(agent);
+            if (list.length() == 0) {
+                toast("Still asking the PC for its models. Try again in a moment.");
+                loadOptions();
+                return;
+            }
+            int first = terminal ? 0 : 1;  // "Default" can't be typed into a terminal.
+            String[] names = new String[list.length() + first];
+            if (first == 1) names[0] = "Default model";
+            for (int i = 0; i < list.length(); i++) names[i + first] = list.optJSONObject(i).optString("name");
+            new AlertDialog.Builder(this).setTitle("Model").setItems(names, (d, which) -> {
+                String id = which < first ? "" : list.optJSONObject(which - first).optString("id");
+                if (terminal) {
+                    command("/model " + id);
+                } else {
+                    saved.edit().putString("model_" + agent, id).apply();
+                    model.setText(modelName(agent));
+                }
+            }).show();
+        });
+        row.addView(model, new LinearLayout.LayoutParams(gap));
+
+        if (agent.equals("claude") || agent.equals("codex")) {
+            int now = 0;
+            for (int i = 0; i < EFFORTS.length; i++)
+                if (EFFORTS[i].equals(saved.getString("effort_" + agent, ""))) now = i;
+            TextView effort = chip(terminal ? "Effort" : EFFORT_NAMES[now], true);
+            effort.setOnClickListener(v -> {
+                int first = terminal ? 1 : 0;
+                String[] names = java.util.Arrays.copyOfRange(EFFORT_NAMES, first, EFFORTS.length);
+                new AlertDialog.Builder(this).setTitle("Reasoning effort").setItems(names, (d, which) -> {
+                    if (terminal) {
+                        command("/effort " + EFFORTS[which + first]);
+                    } else {
+                        saved.edit().putString("effort_" + agent, EFFORTS[which]).apply();
+                        effort.setText(EFFORT_NAMES[which]);
+                    }
+                }).show();
+            });
+            row.addView(effort, new LinearLayout.LayoutParams(gap));
+        }
+        if (!terminal) {
+            TextView plan = chip(saved.getBoolean("plan", false) ? "Plan" : "Build", false);
+            plan.setTextColor(saved.getBoolean("plan", false) ? 0xFF6E95FF : Ui.MUTED);
+            plan.setOnClickListener(v -> {
+                boolean on = !saved.getBoolean("plan", false);
+                saved.edit().putBoolean("plan", on).apply();
+                plan.setText(on ? "Plan" : "Build");
+                plan.setTextColor(on ? 0xFF6E95FF : Ui.MUTED);
+            });
+            row.addView(plan, new LinearLayout.LayoutParams(gap));
+            row.addView(accessChip(), new LinearLayout.LayoutParams(gap));
+        }
+        return scrolled(row);
+    }
+
+    /** Types a command such as /model into the terminal session. */
+    private void command(String words) {
+        ask("POST", "/peer/type", json("id", chatId, "text", words),
+                reply -> toast("Typed " + words + " on the PC"),
+                failed -> toast(failed.optString("error")));
+    }
+
+    private void pickPhotos() {
+        Intent pick = new Intent(Intent.ACTION_GET_CONTENT)
+                .setType("image/*")
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(Intent.createChooser(pick, "Add photos"), PICK);
+        } catch (RuntimeException e) {
+            toast("This phone has no app to pick photos with.");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK || result != RESULT_OK || data == null) return;
+        List<Uri> picked = new ArrayList<>();
+        ClipData many = data.getClipData();
+        if (many != null) {
+            for (int i = 0; i < many.getItemCount(); i++) picked.add(many.getItemAt(i).getUri());
+        } else if (data.getData() != null) {
+            picked.add(data.getData());
+        }
+        for (Uri one : picked) {
+            if (photos.size() >= MOST_PHOTOS) break;
+            upload(one);
+        }
+        drawPhotos();
+    }
+
+    /** Shrinks a picture to what the agent can use and sends it to the PC. */
+    private void upload(Uri from) {
+        final Photo photo = new Photo();
+        final String to = pc;
+        photos.add(photo);
+        network.execute(() -> {
+            try {
+                Bitmap full = ImageDecoder.decodeBitmap(
+                        ImageDecoder.createSource(getContentResolver(), from), (decoder, info, source) -> {
+                            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                            int side = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                            if (side > 2000) decoder.setTargetSize(
+                                    Math.max(1, info.getSize().getWidth() * 2000 / side),
+                                    Math.max(1, info.getSize().getHeight() * 2000 / side));
+                        });
+                int small = ui.dp(54), side = Math.min(full.getWidth(), full.getHeight());
+                Bitmap thumb = Bitmap.createScaledBitmap(Bitmap.createBitmap(full,
+                        (full.getWidth() - side) / 2, (full.getHeight() - side) / 2, side, side),
+                        small, small, true);
+                handler.post(() -> {
+                    photo.thumb = thumb;
+                    drawPhotos();
+                });
+                ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
+                full.compress(Bitmap.CompressFormat.JPEG, 88, jpeg);
+                JSONObject reply = Peer.call(to, "POST", "/peer/upload",
+                        json("data", Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP)));
+                String path = reply.optString("path");
+                if (path.isEmpty()) throw new java.io.IOException(
+                        reply.optString("error", "Update T3 Code Native on the PC to send photos."));
+                handler.post(() -> {
+                    photo.path = path;
+                    drawPhotos();
+                });
+            } catch (Exception e) {
+                handler.post(() -> {
+                    photos.remove(photo);
+                    drawPhotos();
+                    toast("Couldn't send that photo. " + e.getMessage());
+                });
+            }
+        });
+    }
+
+    private void drawPhotos() {
+        if (strip == null) return;
+        strip.removeAllViews();
+        strip.setPadding(0, photos.isEmpty() ? 0 : ui.dp(8), 0, 0);
+        for (Photo photo : photos) {
+            ImageView view = new ImageView(this);
+            view.setBackground(ui.box(Ui.RAISED, 0, 10));
+            view.setClipToOutline(true);
+            if (photo.thumb != null) view.setImageBitmap(photo.thumb);
+            view.setAlpha(photo.path == null ? 0.4f : 1f);  // Faint while it is on its way.
+            view.setContentDescription("Photo. Tap to remove.");
+            view.setOnClickListener(v -> {
+                photos.remove(photo);
+                drawPhotos();
+            });
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ui.dp(54), ui.dp(54));
+            size.rightMargin = ui.dp(8);
+            strip.addView(view, size);
+        }
+    }
+
+    /** The uploaded files' paths, or null while one is still on its way. */
+    private JSONArray attachments() {
+        JSONArray out = new JSONArray();
+        for (Photo photo : photos) {
+            if (photo.path == null) return null;
+            out.put(photo.path);
+        }
+        return out;
+    }
+
+    /** Offers files after @, and commands and skills after / or $. */
+    private void suggesting(EditText field) {
+        field.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                offer(field);
+            }
+        });
+    }
+
+    private void offer(EditText field) {
+        if (suggest == null) return;
+        suggest.removeAllViews();
+        String text = field.getText().toString();
+        int from = Math.max(text.lastIndexOf(' '), text.lastIndexOf('\n')) + 1;
+        String word = text.substring(from);
+        if (word.isEmpty() || "@/$".indexOf(word.charAt(0)) < 0) return;
+        if (word.charAt(0) == '/' && from != 0) return;  // A command starts the message.
+        String agent = agentOf(screen == Screen.NEW ? newAgent : source);
+        String where = screen == Screen.NEW ? newProject : project;
+        String key = agent + where;
+        if (!key.equals(completionsFor)) {
+            completionsFor = key;
+            completions = null;
+            ask("POST", "/peer/complete", json("project", where, "provider", agent), reply -> {
+                if (!key.equals(completionsFor)) return;
+                completions = reply;
+                offer(field);
+            }, failed -> completionsFor = "");
+            return;
+        }
+        if (completions == null) return;
+        boolean file = word.charAt(0) == '@';
+        JSONArray list = completions.optJSONArray(file ? "files" : "commands");
+        String typed = word.substring(1).toLowerCase(Locale.ROOT);
+        LinearLayout card = ui.column();
+        card.setBackground(ui.box(Ui.CARD, Ui.BORDER, 14));
+        for (int i = 0; list != null && i < list.length() && card.getChildCount() < 5; i++) {
+            JSONObject command = file ? null : list.optJSONObject(i);
+            String name = file ? list.optString(i) : command.optString("name");
+            if (!name.toLowerCase(Locale.ROOT).contains(typed)) continue;
+            if (word.charAt(0) == '$' && !command.optBoolean("skill")) continue;
+            String insert = (file ? "@" : agent.equals("codex") && command.optBoolean("skill") ? "$" : "/")
+                    + name;
+            TextView row = ui.line(insert, 13.5f, Ui.TEXT, ui.regular);
+            row.setBackground(ui.press(Ui.CARD, 0, 14));
+            row.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10));
+            row.setOnClickListener(v -> {
+                field.setText(text.substring(0, from) + insert + " ");
+                field.setSelection(field.getText().length());
+            });
+            card.addView(row);
+        }
+        if (card.getChildCount() > 0) suggest.addView(card);
     }
 
     /** Shows the newest. Not fullScroll, which also takes the typing focus into a message. */
@@ -851,6 +1247,7 @@ public class MainActivity extends Activity {
                 } else if (type.equals("session") && chatId.isEmpty()) {
                     source = newAgent;  // Now the new chat has its real id.
                     chatId = one.optString("id");
+                    WatchService.looking = source + chatId;
                 }
             }
             if (reply.optBoolean("done")) finishReply();
@@ -966,6 +1363,10 @@ public class MainActivity extends Activity {
                 int files = item.text.indexOf("\n\nAttached files:\n");
                 TextView bubble = ui.text(files < 0 ? item.text : item.text.substring(0, files),
                         15.5f, Ui.TEXT, ui.regular);
+                if (files >= 0) {
+                    int count = item.text.substring(files + "\n\nAttached files:\n".length()).split("\n").length;
+                    bubble.append("\n" + count + (count == 1 ? " file attached" : " files attached"));
+                }
                 bubble.setTextIsSelectable(true);
                 bubble.setBackground(ui.box(Ui.RAISED, 0, 20));
                 bubble.setPadding(ui.dp(15), ui.dp(11), ui.dp(15), ui.dp(11));
@@ -1119,24 +1520,35 @@ public class MainActivity extends Activity {
             return;
         }
         String words = input.getText().toString().trim();
-        if (words.isEmpty() || sending) return;
+        if ((words.isEmpty() && photos.isEmpty()) || sending) return;
+        JSONArray files = attachments();
+        if (files == null) {
+            toast("The photos are still uploading.");
+            return;
+        }
         sending = true;
         input.setText("");
+        final List<Photo> going = new ArrayList<>(photos);
+        photos.clear();
+        drawPhotos();
         if (inTerminal) {
-            ask("POST", "/peer/type", json("id", chatId, "text", words), reply -> {
+            ask("POST", "/peer/type", json("id", chatId, "text", words, "attachments", files), reply -> {
                 sending = false;
                 have = "";
                 hideKeyboard();
                 again(0);
-            }, failed -> unsent(words, failed));
+            }, failed -> unsent(words, going, failed));
             return;
         }
-        prompt = words;
+        prompt = words.isEmpty() ? "Look at the attached files." : words;
         events.clear();
         draw();
         toEnd();
         ask("POST", "/peer/send", json("source", source, "id", chatId, "project", project,
-                "provider", source, "prompt", words, "access", saved.getInt("access", 0)), reply -> {
+                "provider", source, "prompt", words, "access", saved.getInt("access", 0),
+                "attachments", files, "model", saved.getString("model_" + agentOf(source), ""),
+                "effort", saved.getString("effort_" + agentOf(source), ""),
+                "plan", saved.getBoolean("plan", false)), reply -> {
             sending = false;
             run = reply.optString("run");
             draw();
@@ -1144,10 +1556,12 @@ public class MainActivity extends Activity {
             visit++;  // Drop the slower round that was on its way and follow the reply.
             asking = false;
             again(0);
-        }, failed -> unsent(words, failed));
+        }, failed -> unsent(words, going, failed));
     }
 
-    private void unsent(String words, JSONObject failed) {
+    private void unsent(String words, List<Photo> going, JSONObject failed) {
+        photos.addAll(going);
+        drawPhotos();
         sending = false;
         prompt = "";
         if (input != null) input.setText(words);
@@ -1166,6 +1580,7 @@ public class MainActivity extends Activity {
         if (newProject.isEmpty()) newProject = projects.optJSONObject(0).optString("path");
         draft = "";
         input = null;
+        photos.clear();
         show(Screen.NEW);
     }
 
@@ -1205,7 +1620,9 @@ public class MainActivity extends Activity {
             for (int i = 0; i < names.length; i++) names[i] = agentName(agents.optString(i));
             new AlertDialog.Builder(this).setTitle("Agent").setItems(names, (d, which) -> {
                 newAgent = agents.optString(which);
-                who.setText(agentName(newAgent));
+                draft = input.getText().toString();
+                input = null;
+                show(Screen.NEW);  // Its own models and efforts.
             }).show();
         }), Ui.wide(ui.dp(8)));
 
@@ -1215,19 +1632,29 @@ public class MainActivity extends Activity {
         input.setGravity(Gravity.TOP);
         input.setBackground(ui.box(Ui.CARD, Ui.BORDER, 18));
         input.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14));
+        suggesting(input);
         inside.addView(input, Ui.wide(ui.dp(14)));
+        suggest = ui.column();
+        inside.addView(suggest);
+        strip = ui.row();
+        inside.addView(scrolled(strip));
+        drawPhotos();
 
-        LinearLayout under = ui.row();
-        under.addView(accessChip(), new LinearLayout.LayoutParams(-2, -2));
-        under.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        under.addView(ui.button("Start", true, v -> {
+        inside.addView(choices(newAgent, false), Ui.wide(ui.dp(14)));
+        inside.addView(ui.button("Start", true, v -> {
             String words = input.getText().toString().trim();
-            if (words.isEmpty()) return;
-            openChat(newAgent, "", words.length() > 80 ? words.substring(0, 80) : words, newProject, false);
+            if (words.isEmpty() && photos.isEmpty()) return;
+            if (attachments() == null) {
+                toast("The photos are still uploading.");
+                return;
+            }
+            List<Photo> going = new ArrayList<>(photos);
+            String name = words.isEmpty() ? "Photos" : words;
+            openChat(newAgent, "", name.length() > 80 ? name.substring(0, 80) : name, newProject, false);
+            photos.addAll(going);
             input.setText(words);
             sendOrStop();
-        }));
-        inside.addView(under, Ui.wide(ui.dp(14)));
+        }), Ui.wide(ui.dp(14)));
     }
 
     private void hideKeyboard() {
